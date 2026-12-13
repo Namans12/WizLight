@@ -50,7 +50,7 @@ jobs:
       - name: Validate native bundle and launch offline
         run: |
           app=dist/WizLight-Qt.app
-          lipo -verify_arch "$ARCH" "$app/Contents/MacOS/WizLight-Qt"
+          lipo "$app/Contents/MacOS/WizLight-Qt" -verify_arch "$ARCH"
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
           python -c "import subprocess; subprocess.run(['dist/WizLight-Qt.app/Contents/MacOS/WizLight-Qt', '--smoke-test'], check=True, timeout=60)"
