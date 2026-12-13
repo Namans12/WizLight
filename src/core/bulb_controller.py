@@ -195,12 +195,12 @@ class BulbController:
                 cool_mix_bias=profile.cool_mix_bias,
                 mixing_model=profile.mixing_model,
             )
-        self._color_profiles[ip] = profile
         self._gamut_mappers[ip] = BulbGamutMapper(
             profile,
             calibration=calibration,
             tone_lut=tone_lut,
         )
+        self._color_profiles[ip] = profile
         return profile
 
     async def _query_profile_metadata(self, request) -> dict:
@@ -326,12 +326,17 @@ class BulbController:
             self._screen_sync_device_profile = normalized_profile
             self._screen_sync_cool_mix_bias = bias
             self._screen_sync_mixing_model = normalized_mixing_model
-            self.invalidate_screen_sync_mapping(ips)
+            # The display and model are shared by every cached mapper, including
+            # temporarily deselected lights that may come back next session.
+            self.invalidate_screen_sync_mapping()
 
-        await asyncio.gather(
+        results = await asyncio.gather(
             *(self.get_color_profile(ip) for ip in ips),
             return_exceptions=True,
         )
+        failed = [result for result in results if isinstance(result, BaseException)]
+        if failed:
+            raise RuntimeError(f"Color profile setup failed for {len(failed)} of {len(ips)} lights") from failed[0]
 
     def _normalize_source_color_space(self, source_color_space: str) -> str:
         normalized = str(source_color_space).lower().replace("_", "-")
@@ -646,17 +651,18 @@ class BulbController:
         self,
         colors_by_ip: dict[str, tuple[int, int, int]],
         brightness: Optional[int] = None,
-    ) -> None:
-        """Set per-bulb colors using the screen-sync mapper and tolerate dropouts."""
+    ) -> int:
+        """Set per-bulb colors using the screen-sync mapper and count failed bulbs."""
 
-        await asyncio.gather(
+        results = await asyncio.gather(
             *[
                 self.set_screen_sync_rgb(ip, color[0], color[1], color[2], brightness)
                 for ip, color in colors_by_ip.items()
             ],
             return_exceptions=True,
         )
-    
+        return sum(isinstance(result, BaseException) for result in results)
+
     async def set_color_temp_all(self, ips: list[str], kelvin: int, brightness: Optional[int] = None) -> None:
         """Set multiple bulbs to same color temperature."""
         await asyncio.gather(*[self.set_color_temp(ip, kelvin, brightness) for ip in ips])

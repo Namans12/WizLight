@@ -8,7 +8,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, replace
 from functools import lru_cache
 from typing import Callable, Optional, Sequence
 
@@ -170,7 +170,8 @@ class OptimizedCaptureConfig(CaptureConfig):
         self.fps = max(4, min(60, int(requested_fps)))
         self.smoothing = max(0.05, min(0.85, float(self.smoothing)))
         self.min_fps = max(4, min(30, int(self.min_fps)))
-        self.max_fps = max(self.min_fps, min(60, int(self.max_fps)))
+        self.max_fps = max(4, min(60, int(self.max_fps)))
+        self.min_fps = min(self.min_fps, self.max_fps)
         self.motion_threshold = max(0.001, min(0.1, float(self.motion_threshold)))
         self.color_algorithm = self.color_algorithm if self.color_algorithm in {"auto", "weighted", "kmeans", "histogram"} else "weighted"
         self.prediction_frames = max(2, min(10, int(self.prediction_frames)))
@@ -766,9 +767,8 @@ def resolve_auto_display_profile(settings) -> dict:
 
     requested_space = str(getattr(settings, "source_color_space", "auto")).lower()
     requested_profile = str(getattr(settings, "device_profile", "auto")).lower()
-    requested_hdr_tm = bool(getattr(settings, "hdr_tone_mapping", False))
 
-    detected = detect_display_profile()
+    detected = detect_display_profile(getattr(settings, "monitor", 0))
     if requested_space == "auto":
         # Capture-space binding: on Windows, DXCam/MSS 8-bit captures come from
         # the sRGB-composited desktop (with HDR on, Windows tone-maps into that
@@ -784,10 +784,10 @@ def resolve_auto_display_profile(settings) -> dict:
     else:
         final_space = requested_space
     final_profile = detected.device_profile if requested_profile == "auto" else requested_profile
-    final_hdr_tm = requested_hdr_tm if requested_space != "auto" else False
+    # Desktop backends currently supply 8-bit pixels. No PQ capture or manual tone curve.
     return {
         "source_color_space": final_space,
-        "hdr_tone_mapping": final_hdr_tm,
+        "hdr_tone_mapping": False,
         "device_profile": final_profile,
         "supported_hdr_types": detected.supported_hdr_types,
         "primary_hdr_type": detected.primary_hdr_type,
@@ -805,28 +805,20 @@ def build_optimized_capture_config(
 
     mode = getattr(settings, "mode", "single")
     color_algorithm = str(getattr(settings, "color_algorithm", "auto"))
-    effective_mode = effective_screen_sync_mode(mode, active_regions)
     max_fps = int(getattr(settings, "max_fps", getattr(settings, "fps", 12)))
     min_fps = int(getattr(settings, "min_fps", max(4, max_fps // 2)))
     adaptive_fps = bool(getattr(settings, "adaptive_fps", True))
+    if not adaptive_fps:
+        max_fps = int(getattr(settings, "fps", max_fps))
     smoothing = float(getattr(settings, "smoothing", 0.25))
     sample_size = int(getattr(settings, "sample_size", 48))
     color_boost = float(getattr(settings, "color_boost", 1.15))
     min_color_delta = int(getattr(settings, "min_color_delta", 12))
 
-    single_cinematic = effective_mode == "single" and color_algorithm == "auto"
-    if single_cinematic:
-        sample_size = max(sample_size, 60)
-        smoothing = min(smoothing, 0.18)
-        color_boost = min(color_boost, 1.14)
-        min_color_delta = min(min_color_delta, 6)
-        max_fps = max(max_fps, 26)
-        min_fps = max(min_fps, min(14, max_fps))
-
     return OptimizedCaptureConfig(
         mode=mode,
         monitor=getattr(settings, "monitor", 1),
-        fps=max_fps if adaptive_fps else int(getattr(settings, "fps", max_fps)),
+        fps=max_fps,
         smoothing=smoothing,
         sample_size=sample_size,
         region=getattr(settings, "region", None),
@@ -1450,6 +1442,19 @@ class ColorPredictor:
         self._history.clear()
 
 
+def _blank_projection(image: np.ndarray) -> bool:
+    """Small, uncropped RGB sample. Ignore player controls over a black rectangle."""
+    h, w = image.shape[:2]
+    pixels = image[::max(1, h // 32), ::max(1, w // 32), :3]
+    lit = np.any(pixels > 6, axis=2)
+    fraction = np.count_nonzero(lit) / lit.size
+    if fraction > 0.35:
+        return False
+    rows, cols = lit.shape
+    middle = lit[rows // 4:rows - rows // 4, cols // 4:cols - cols // 4]
+    return fraction <= 0.08 or np.count_nonzero(middle) <= 0.02 * middle.size
+
+
 class OptimizedScreenSync:
     """High-performance screen color sync with all optimizations."""
     
@@ -1460,6 +1465,7 @@ class OptimizedScreenSync:
     ):
         self.config = config or OptimizedCaptureConfig()
         self.on_color_change = on_color_change
+        self.on_capture_hold: Optional[Callable[[], None]] = None
         
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -1468,6 +1474,7 @@ class OptimizedScreenSync:
         self._last_sent_colors: dict[str, tuple[int, int, int]] = {}
         self._last_target_colors: dict[str, tuple[int, int, int]] = {}
         self._stats_lock = threading.Lock()
+        self._pending_tuning = None
         self._last_send_time: Optional[float] = None
         self._send_intervals: deque = deque(maxlen=30)
         self._motion_score = 0.0
@@ -2123,8 +2130,19 @@ class OptimizedScreenSync:
                     with self._stats_lock:
                         self._last_error = f"MSS cleanup failed: {exc}"
 
+    def queue_tuning(self, settings) -> None:
+        """Take one snapshot of non-structural edits, leaving capture and transport intact."""
+        values = {key: getattr(settings, key) for key in (
+            "brightness_mode", "sync_brightness", "min_brightness", "color_boost",
+            "smoothing", "predictive_smoothing", "sync_profile",
+        )}
+        with self._stats_lock:
+            self._pending_tuning = values
+
     def _sync_loop_inner(self) -> None:
         """Main sync loop with all optimizations."""
+        held = False
+        confirming = False
         while self._running:
             frame_start = time.perf_counter()
             image = None
@@ -2134,10 +2152,46 @@ class OptimizedScreenSync:
                 # Capture frame
                 image = self._capture_frame()
                 capture_end = time.perf_counter()
-                if image is None:
-                    time.sleep(0.1)
+                # Do this before cropping or normalizing. A subtitle or toolbar
+                # alone can otherwise become a full-intensity ambient colour.
+                if image is None or _blank_projection(image):
+                    if not held:
+                        if self.on_capture_hold is not None:
+                            self.on_capture_hold()
+                        self._motion_detector.reset()
+                        self._color_predictor.clear()
+                        self._prev_loop_image = None
+                        self._crop_state = None
+                        self._prev_observed_targets.clear()
+                        self._smoothed_brightness.clear()
+                        with self._stats_lock:
+                            self._current_colors.clear()
+                            self._last_sent_colors.clear()
+                            self._last_target_colors.clear()
+                            self._black_since = capture_end
+                    held, confirming = True, False
+                    if image is None:
+                        time.sleep(0.1)
+                    else:
+                        with self._stats_lock:
+                            self._capture_status = "Lights held · blank picture or overlay only"
+                        self._wait_for_next_frame(capture_end - frame_start, 1.0 / self._current_fps)
                     continue
+                if held:
+                    if not confirming:
+                        confirming = True
+                        self._wait_for_next_frame(capture_end - frame_start, 1.0 / self._current_fps)
+                        continue
+                    held = confirming = False
+                    self._black_since = None
                 
+                # Apply only at a usable frame boundary. Never bypass the hold guard
+                # or mix settings across zones of the same frame.
+                with self._stats_lock:
+                    if self._pending_tuning is not None:
+                        self.config = replace(self.config, **self._pending_tuning)
+                        self._pending_tuning = None
+                        self._last_sent_colors.clear()
                 # Detect motion / scene cuts and update adaptive FPS
                 now = time.perf_counter()
                 dt = (

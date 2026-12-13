@@ -33,6 +33,8 @@ class SmoothScrollableFrame(ctk.CTkScrollableFrame):
         super().destroy()
 
     def _mouse_wheel_all(self, event):
+        if not self.check_if_master_is_canvas(event.widget):
+            return
         before = self._current_view()
         super()._mouse_wheel_all(event)
         if self._current_view() != before:
@@ -62,6 +64,18 @@ class SmoothScrollableFrame(ctk.CTkScrollableFrame):
         current_region = self._parent_canvas.tk.splitlist(self._parent_canvas.cget("scrollregion"))
         if scroll_region and tuple(map(int, current_region)) != scroll_region:
             self._parent_canvas.configure(scrollregion=scroll_region)
+
+        # Reserve the gutter so the page width stays stable when content
+        # starts or stops overflowing. Don't paint a full-height thumb.
+        needed = self._current_view() != (0.0, 1.0)
+        if getattr(self, "_scroll_needed", None) != needed:
+            self._scroll_needed = needed
+            theme = ctk.ThemeManager.theme["CTkScrollbar"]
+            background = self._parent_canvas.cget("bg")
+            self._scrollbar.configure(
+                button_color=theme["button_color"] if needed else background,
+                button_hover_color=theme["button_hover_color"] if needed else background,
+            )
 
         if sys.platform.startswith("win"):
             try:

@@ -253,6 +253,14 @@ class BulbUDPSocket:
             self._queue.put(packet)
             return True
 
+    def invalidate(self) -> None:
+        """Drop pending colour, its burst, and any future confirmation retries."""
+        with self._state_lock:
+            if self._running:
+                self._latest_packet = None
+                self._confirmed_packet = None
+                self._drain_latest(b"")
+
     def resend_if_latest(self, packet: bytes) -> bool:
         """Send one more copy of ``packet`` unless a newer update replaced it.
 
@@ -313,7 +321,7 @@ class BulbUDPSocket:
                         # newer color cannot be followed by a stale retry.
                         if not self._queue.empty():
                             continue
-                        if retry_packet == self._confirmed_packet:
+                        if retry_packet != self._latest_packet or retry_packet == self._confirmed_packet:
                             # The bulb already reports this state.
                             retry_deadlines.clear()
                             continue
@@ -369,7 +377,7 @@ class BulbUDPSocket:
                             break
                         # Do not repeat a stale colour once a newer update is
                         # queued. The next loop iteration will send that update.
-                        if attempt and not self._queue.empty():
+                        if packet != self._latest_packet or (attempt and not self._queue.empty()):
                             break
                         success = self._send_raw(packet)
                         if success:
@@ -797,6 +805,11 @@ class FastBulbSenderPool:
                     sender.link_hot = monitor.is_hot
                     self._monitors[ip] = monitor
             return sender
+
+    def invalidate(self) -> None:
+        with self._lock:
+            for sender in self._senders.values():
+                sender.invalidate()
 
     def send_payload_map(
         self,

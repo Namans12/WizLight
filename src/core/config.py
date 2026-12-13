@@ -84,22 +84,22 @@ class ScreenSyncConfig:
 
     enabled: bool = False
     mode: str = "single"
-    fps: int = 24
+    fps: int = 26
     monitor: int = 1
-    smoothing: float = 0.2
-    sample_size: int = 56
+    smoothing: float = 0.18
+    sample_size: int = 60
     ignore_letterbox: bool = True
     edge_weight: float = 1.5
-    color_boost: float = 1.18
+    color_boost: float = 1.14
     min_brightness: int = 20
-    min_color_delta: int = 8
+    min_color_delta: int = 6
     bulb_layout: dict[str, str] = field(default_factory=dict)
     
     # V2 optimization settings
     use_gpu: bool = True
     adaptive_fps: bool = True
-    min_fps: int = 10
-    max_fps: int = 24
+    min_fps: int = 14
+    max_fps: int = 26
     color_algorithm: str = "auto"
     predictive_smoothing: bool = True
     source_color_space: str = "auto"
@@ -131,11 +131,11 @@ class ScreenSyncConfig:
         self.mode = self.mode if self.mode in SCREEN_SYNC_MODES else "single"
         self.fps = max(4, min(60, int(self.fps)))
         self.monitor = int(self.monitor)
-        self.smoothing = max(0.05, min(1.0, float(self.smoothing)))
+        self.smoothing = max(0.05, min(0.85, float(self.smoothing)))
         self.sample_size = max(16, min(96, int(self.sample_size)))
         self.edge_weight = max(1.0, min(2.5, float(self.edge_weight)))
         self.color_boost = max(1.0, min(2.0, float(self.color_boost)))
-        self.min_brightness = max(0, min(255, int(self.min_brightness)))
+        self.min_brightness = max(10, min(60, int(self.min_brightness)))
         self.min_color_delta = max(1, min(255, int(self.min_color_delta)))
         self.bulb_layout = {
             ip: region
@@ -144,7 +144,8 @@ class ScreenSyncConfig:
         }
         # V2 validation
         self.min_fps = max(4, min(30, int(self.min_fps)))
-        self.max_fps = max(self.min_fps, min(60, int(self.max_fps)))
+        self.max_fps = max(4, min(60, int(self.max_fps)))
+        self.min_fps = min(self.min_fps, self.max_fps)
         self.color_algorithm = self.color_algorithm if self.color_algorithm in COLOR_ALGORITHMS else "auto"
         self.use_gpu = bool(self.use_gpu)
         self.adaptive_fps = bool(self.adaptive_fps)
@@ -262,7 +263,21 @@ class Config:
                 mac=bulb.get("mac") if isinstance(bulb.get("mac"), str) else None,
                 screen_sync_enabled=bulb.get("screen_sync_enabled") is not False,
             ))
-        screen_sync = _settings_from_json(ScreenSyncConfig, data.get("screen_sync", {}))
+        raw_sync = data.get("screen_sync", {})
+        screen_sync = _settings_from_json(ScreenSyncConfig, raw_sync)
+        # Older desktop versions silently applied these limits at every start.
+        # Show the previously effective tuning once, then honor future edits.
+        # Loading alone never writes or replaces the original settings file.
+        if (isinstance(raw_sync, dict) and not data.get("explicit_sync_tuning")
+                and screen_sync.mode == "single" and screen_sync.color_algorithm == "auto"):
+            screen_sync.smoothing = min(screen_sync.smoothing, 0.18)
+            screen_sync.color_boost = min(screen_sync.color_boost, 1.14)
+            screen_sync.sample_size = max(screen_sync.sample_size, 60)
+            screen_sync.min_color_delta = min(screen_sync.min_color_delta, 6)
+            if screen_sync.adaptive_fps:
+                screen_sync.max_fps = max(screen_sync.max_fps, 26)
+                screen_sync.min_fps = max(screen_sync.min_fps, 14)
+                screen_sync.fps = screen_sync.max_fps
         clap = _settings_from_json(ClapConfig, data.get("clap", {}))
 
         return cls(
@@ -281,6 +296,7 @@ class Config:
         data = {
             "bulbs": [asdict(bulb) for bulb in self.bulbs],
             "screen_sync": asdict(self.screen_sync),
+            "explicit_sync_tuning": True,
             "clap": asdict(self.clap),
             "default_brightness": self.default_brightness,
             "default_color_temp": self.default_color_temp,
