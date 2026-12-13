@@ -53,7 +53,31 @@ jobs:
           lipo "$app/Contents/MacOS/WizLight-Qt" -verify_arch "$ARCH"
           plutil -lint "$app/Contents/Info.plist"
           codesign --verify --deep --strict "$app"
-          python -c "import subprocess; subprocess.run(['dist/WizLight-Qt.app/Contents/MacOS/WizLight-Qt', '--smoke-test'], check=True, timeout=60)"
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          import time
+
+          started = time.monotonic()
+          exe = 'dist/WizLight-Qt.app/Contents/MacOS/WizLight-Qt'
+          with subprocess.Popen([exe, '--smoke-test']) as app:
+              try:
+                  app.wait(timeout=25)
+              except subprocess.TimeoutExpired:
+                  print('Cold launch exceeded 25s, sampling the preview process', flush=True)
+                  try:
+                      subprocess.run(['sample', str(app.pid), '2', '-file', 'preview-stack.txt'], timeout=12)
+                      stack = Path('preview-stack.txt')
+                      if stack.exists():
+                          print(stack.read_text(errors='replace')[:7000], flush=True)
+                      app.wait(timeout=60)
+                  finally:
+                      if app.poll() is None:
+                          app.kill()
+              print(f'Packaged startup check took {time.monotonic() - started:.1f}s')
+              if app.returncode:
+                  raise SystemExit(app.returncode)
+          PY
       - name: Create test disk image
         run: |
           mkdir staging
