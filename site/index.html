@@ -1,0 +1,1638 @@
+<!DOCTYPE html>
+<html lang="en" data-lit="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WizLight</title>
+<meta name="description" content="WizLight is an open-source local controller for Philips WiZ smart bulbs. Sync your lights with Windows, Apple Silicon Macs, Android phones and Android TV.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="WizLight">
+<meta property="og:description" content="Local control for Philips WiZ bulbs. Sync your lights with Windows, Apple Silicon Macs, Android phones and Android TV.">
+<script>
+try{if("IntersectionObserver"in window&&!matchMedia("(prefers-reduced-motion: reduce)").matches){document.documentElement.classList.add("js-reveal");window.__rvT=setTimeout(function(){document.documentElement.classList.remove("js-reveal")},4000)}}catch(e){}
+</script>
+<link rel="icon" type="image/webp" href="./wizlight.webp">
+<link rel="preload" href="./fonts/unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="./fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Original Latin WOFF2 files. The OFL notices are in fonts/ alongside each family. */
+@font-face{font-family:Unbounded;font-weight:500 700;font-display:swap;src:url("./fonts/unbounded-latin.woff2") format("woff2")}
+@font-face{font-family:Manrope;font-weight:400 700;font-display:swap;src:url("./fonts/manrope-latin.woff2") format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url("./fonts/jetbrainsmono-latin.woff2") format("woff2")}
+*{box-sizing:border-box;min-width:0;margin:0}
+:root,[data-theme=light],[data-theme=dark]{color-scheme:dark}
+:root{--bg:#09090b;--bg2:#111114;--ink:#f3f1ec;--ink2:rgba(243,241,236,.72);--mute:#8d8c95;--line:rgba(255,255,255,.09);--glow:#d6d6d6;--ac:#d6d6d6;--r:18px;--f:Manrope,system-ui,sans-serif;--fh:Unbounded,system-ui,sans-serif;--fm:"JetBrains Mono",ui-monospace,monospace;--px:clamp(16px,3.75vw,68px);--wmax:1480px}
+:root[data-lit=on]{--ac:color-mix(in srgb, var(--glow) 80%, white)}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--f);-webkit-font-smoothing:antialiased;overflow-x:clip}
+::selection{background:var(--ac);color:#0b0b0d}
+a{color:inherit;text-decoration-color:var(--ac);text-underline-offset:4px;text-decoration-thickness:1.5px}
+a,button,pre{-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--ac);outline-offset:3px;border-radius:6px}
+svg,img{flex:none}
+.w{width:100%;max-width:var(--wmax);margin-inline:auto}
+.u{transition:text-decoration-color .6s}
+.mut{color:var(--mute)}
+
+/* nav */
+nav{position:relative;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+@media(min-width:900px){nav{position:sticky;top:0}}
+.nb{display:flex;align-items:center;justify-content:space-between;gap:8px;height:64px;padding-inline:var(--px);max-width:calc(var(--wmax) + 2*var(--px))}
+.br{display:inline-flex;align-items:center;gap:10px;min-height:44px;font:700 17px/1 var(--fh);letter-spacing:-.02em;text-decoration:none;white-space:nowrap;flex:none}
+.br img{width:24px;height:24px}
+.nl{display:flex;align-items:center;gap:4px;flex:none}
+.nl a{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;color:var(--mute);text-decoration:none;font-weight:600;font-size:15px;white-space:nowrap;transition:color .2s}
+.nl a:hover{color:var(--ink);text-decoration:underline}
+.nl .b{color:var(--ink);padding:0 16px;margin-left:4px}
+@media(max-width:560px){.nl .nav-docs{display:none}.nl .b{padding:0;width:44px;margin-left:0}.nl .b span{display:none}.nl a{padding:0 8px}.br{font-size:16px;gap:8px}}
+@media(max-width:360px){.nb{gap:4px}.br{font-size:15px;gap:6px}.nl{gap:0}}
+
+/* buttons */
+.b{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 20px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:transparent;color:var(--ink);font:600 15px/1 var(--f);text-decoration:none;cursor:pointer;transition:background-color .6s,border-color .6s}
+.b:hover{border-color:var(--ac)}
+.b.p{background:var(--ac);border-color:var(--ac);color:#0b0b0d}
+.b.p:hover{opacity:.9}
+.b:focus-visible{border-radius:999px}
+
+/* sections */
+section{padding:clamp(56px,7.5vw,104px) var(--px)}
+section+section{border-top:1px solid var(--line)}
+@media(min-width:900px){section{scroll-margin-top:65px}}
+h2{font:500 clamp(32px,4.5vw,44px)/1.1 var(--fh);letter-spacing:-.025em}
+h3{font:500 18px/1.3 var(--fh);letter-spacing:-.01em}
+.lead{margin-top:16px;color:var(--ink2);font-size:18px;max-width:56ch}
+.sh{margin-bottom:clamp(32px,5vw,56px)}
+
+/* download */
+.g4{display:grid;gap:clamp(16px,1.5vw,24px);grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+@media(min-width:640px){.g4{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1140px){.g4{grid-template-columns:repeat(4,1fr)}.g4 .c{padding:22px}.g4 .cb2 .b{padding:0 12px}}
+.c{display:flex;flex-direction:column;gap:6px;padding:24px;border:1px solid var(--line);border-radius:var(--r);background:rgba(255,255,255,.02);transition:border-color .6s}
+.c.me{border-color:var(--ac)}
+.ct{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;margin-bottom:14px;color:var(--ink2)}
+.tag{padding:2px 12px;border:1px solid var(--ac);border-radius:999px;color:var(--ac);font-size:13px;font-weight:600;transition:color .6s,border-color .6s}
+.c h3{font:700 18px/1.3 var(--f);letter-spacing:0}
+.c .n{color:var(--mute);font-size:14px}
+.cb2{display:flex;flex-direction:column;gap:10px;margin-top:auto;padding-top:22px}
+.cb2 .b{width:100%;flex-wrap:wrap;padding-block:8px}
+.cl{font:400 12.5px/1.5 var(--fm);color:var(--ink2);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;overflow-x:auto;white-space:nowrap}
+.meta{margin-top:24px;color:var(--mute);font-size:15px}
+.meta a{color:var(--ink2)}
+.sub{margin-top:clamp(48px,7vw,80px)}
+.sub h3{margin-bottom:20px}
+.fr{list-style:none;padding:0;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.fr li{display:grid;gap:4px 24px;padding:16px 22px}
+.fr li+li{border-top:1px solid var(--line)}
+.fr b{font-weight:700}
+.fr span{color:var(--ink2);max-width:80ch}
+@media(min-width:760px){.fr li{grid-template-columns:120px 1fr}}
+@media(min-width:1100px){.fr li{grid-template-columns:160px 1fr;padding:18px 28px}}
+.g3{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.bs{display:flex;gap:14px;align-items:flex-start;padding:4px 0}
+.bs svg{color:var(--ac);margin-top:2px;transition:color .6s}
+.bs b{display:block;font-weight:700}
+.nw{white-space:nowrap}
+.bs span{color:var(--ink2);font-size:15px}
+.bs div{max-width:46ch}
+
+/* features */
+.fg{display:grid;gap:44px 36px;grid-template-columns:1fr}
+@media(min-width:620px){.fg{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:980px){.fg{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:1100px){.fg{gap:52px 48px}}
+.f{border-top:1px solid var(--line);padding-top:26px}
+.f svg{color:var(--ac);transition:color .6s}
+.f h3{font:700 18px/1.3 var(--f);letter-spacing:0;margin:16px 0 8px}
+.f p{color:var(--ink2);max-width:46ch}
+.f code,.lead code{font:400 .9em var(--fm);color:var(--ink)}
+.lat{margin-top:clamp(48px,7vw,80px);padding:clamp(20px,3vw,32px);border:1px solid var(--line);border-radius:var(--r);background:rgba(255,255,255,.02);display:grid;gap:22px}
+.lr{display:grid;gap:10px}
+.ll{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-weight:600;font-size:15px}
+.ll span+span{color:var(--ink2);font-weight:400}
+.tr{height:10px;border-radius:999px;background:rgba(255,255,255,.06);overflow:hidden}
+.tr i{display:block;height:100%;border-radius:999px;background:rgba(141,140,149,.4)}
+.tr i.a{background:var(--ac);transition:background-color .6s}
+.lat p{color:var(--mute);font-size:14px}
+
+/* quick start */
+.qs{display:grid;gap:20px;align-items:stretch}
+@media(min-width:900px){.qs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:900px){.qs .cbk:last-child{grid-column:1/-1}}
+.cbk{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--r);background:var(--bg2);overflow:hidden}
+.ch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 8px 6px 20px;border-bottom:1px solid var(--line);color:var(--mute);font-size:14px}
+.ch .b{min-height:44px;padding:0 16px;font-size:14px;border-color:transparent}
+.ch .b:hover{border-color:var(--ac)}
+pre{flex:1;margin:0;padding:20px;overflow-x:auto;font:400 14px/1.9 var(--fm);color:var(--ink)}
+pre:focus-visible{outline-offset:-3px}
+#start{padding-bottom:28px}
+.more{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:28px}
+.more a{display:inline-flex;align-items:center;min-height:44px}
+
+/* footer */
+footer{padding:22px var(--px);border-top:1px solid var(--line)}
+.fb{display:flex;flex-wrap:wrap;gap:20px 40px;align-items:center;justify-content:space-between}
+.fl{display:flex;align-items:center;gap:12px}
+.fl img{width:24px;height:24px}
+.fl b{font:700 17px/1 var(--fh);letter-spacing:-.02em}
+.fl span{color:var(--mute);font-size:15px}
+.fn{display:flex;flex-wrap:wrap;gap:0 8px;margin-left:-12px}
+.fn a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--ink2);text-decoration:none;font-size:15px;font-weight:600}
+.fn a:hover{color:var(--ink);text-decoration:underline}
+.fb2{margin-top:4px}
+.nt{color:var(--mute);font-size:14px}
+.up{display:inline-flex;align-items:center;gap:12px;min-height:44px;color:var(--mute);font-size:13px;font-weight:600;text-decoration:none;transition:color .3s}
+.up i{display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--ac);color:var(--ac);border-radius:50%;transition:border-color .3s,color .3s}
+.up svg{display:block;transition:transform .3s}
+.up:hover,.up:focus-visible{color:var(--ink)}
+.up:hover svg{transform:translateY(-2px)}
+.up:focus-visible{border-radius:999px}
+@media(max-width:559px){.up span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+
+/* scroll reveal (only when html.js-reveal is set by the head script) */
+.js-reveal .rv{opacity:0;transform:translateY(14px) scale(.985)}
+.js-reveal .rv.in{opacity:1;transform:none;transition:opacity var(--t,.6s) cubic-bezier(.22,.7,.25,1) var(--d,0ms),transform var(--t,.6s) cubic-bezier(.22,.7,.25,1) var(--d,0ms)}
+.js-reveal .c.rv.in{transition:opacity var(--t,.6s) cubic-bezier(.22,.7,.25,1) var(--d,0ms),transform var(--t,.6s) cubic-bezier(.22,.7,.25,1) var(--d,0ms),border-color .6s}
+.js-reveal .rv.sk{--t:0s;--d:0ms}
+@media(prefers-reduced-motion:reduce){.js-reveal .rv{opacity:1!important;transform:none!important}}
+
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+/* ===== WizLight hero ===== */
+
+.hero {
+  position: relative;
+  overflow: clip;
+  display: flex; flex-direction: column;
+  min-height: 100vh;                         /* fallback */
+  min-height: calc(100svh - 65px);
+  padding: clamp(20px, 3.5svh, 36px) var(--px);
+  text-align: center;
+  color: var(--ink);
+  /* how fast the colour-bearing parts follow a change of colour (set per mode below) */
+  --ct: 500ms; --ce: ease; --tt: 700ms;
+}
+.hero *, .hero *::before, .hero *::after { box-sizing: border-box; min-width: 0; }
+.hero-inner {
+  flex: 1 1 auto;
+  display: flex; flex-direction: column; align-items: center;
+  width: 100%; max-width: 980px; margin: 0 auto;
+  min-height: 0;
+}
+/* colour loop: the colour drifts, so it follows in small linear steps; sync: a slow, soft crossfade;
+   dragging: it follows the finger */
+.hero[data-mode="spectrum"]:not(.is-pick) { --ct: 220ms; --ce: linear; --tt: 700ms; }
+.hero[data-mode="sync"] { --ct: 1200ms; --ce: ease; --tt: 1200ms; }
+.hero.is-dragging, .hero.is-sliding { --ct: 45ms; --ce: linear; --tt: 95ms; }
+
+/* text and controls paint above the (spilling) halo */
+.hero-copy, .hero-controls, .hero-cta { position: relative; z-index: 1; }
+.hero-copy { width: 100%; display: flex; flex-direction: column; align-items: center; }
+.hero-panel { display: flex; flex-direction: column; align-items: center; }
+
+/* Crisp type relief. The shadow follows the bulb and scales with the letters. */
+.hero-title {
+  --shadow: #404047;
+  margin: 0;
+  font-family: 'Unbounded', system-ui, sans-serif;
+  font-weight: 700;
+  font-size: clamp(44px, min(8.5vw, 10.5svh), 96px);
+  max-width: 100%;
+  white-space: nowrap;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  -webkit-text-stroke: .035em var(--bg);
+  paint-order: stroke fill;
+  text-shadow:
+    .009em .012em var(--shadow), .018em .024em var(--shadow),
+    .027em .036em var(--shadow), .036em .048em var(--shadow),
+    .045em .060em var(--shadow), .054em .072em var(--shadow);
+  transition: text-shadow var(--tt) var(--ce);
+}
+.hero.is-on .hero-title { --shadow: color-mix(in srgb, var(--glow) 74%, var(--bg)); }
+.hero-sub {
+  margin: 16px 0 0;
+  max-width: 640px;
+  font-family: 'Manrope', system-ui, sans-serif;
+  font-size: clamp(16px, 2.2vw, 18px);
+  line-height: 1.5;
+  color: var(--ink2); text-wrap: balance;
+}
+.hero-features {
+  display: flex; flex-wrap: wrap; justify-content: center;
+  list-style: none; padding: 0; gap: 6px 18px; margin-top: 12px;
+  font-size: 14px; line-height: 1.45; font-weight: 600; color: var(--ink2);
+}
+.hero-features li { display: flex; align-items: center; gap: 9px; }
+.hero-features li::before {
+  content: ''; width: 11px; height: 11px; flex: none;
+  border: 1.5px solid var(--mute); border-radius: 50%; padding: 1.5px;
+  background-clip: content-box;
+  transition: border-color var(--ct) var(--ce), background-color var(--ct) var(--ce);
+}
+.hero.is-on .hero-features li::before {
+  border-color: var(--glow); background-color: var(--glow);
+}
+
+/* ---------- stage ---------- */
+/* the box takes whatever height is left; the square stage fits inside it */
+.hero-stagebox {
+  position: relative;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 232px;
+  margin: 8px 0 42px;
+  display: grid; place-items: center;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  container-type: size;
+  pointer-events: none;
+}
+@media (max-width: 1023.98px) {
+  .hero-inner { justify-content: center; }
+  .hero-stagebox { max-height: min(104vw, 640px); }
+}
+.hero-stage {
+  position: relative;
+  isolation: isolate;
+  pointer-events: auto;
+  width: max(220px, min(86vw, 540px, calc(100svh - 360px)));     /* fallback without container units */
+  width: min(100cqh, 100cqw, 600px);
+  aspect-ratio: 1;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none; -webkit-user-select: none;
+}
+.hero.is-on:not([data-mode="sync"]) .hero-stage { cursor: crosshair; touch-action: none; }
+
+.hero-layer { position: absolute; inset: 0; pointer-events: none; }
+
+/* A soft pool behind the glass. Keep the brightest spill at the source,
+   with a little less light above the globe where the socket shields it. */
+.hero-rim {
+  background: radial-gradient(closest-side, #cce0ff20, #cce0ff0d 34%, transparent 68%);
+  transition: opacity .4s;
+}
+.hero.is-on .hero-rim { opacity: 0; }
+.hero-bloom {
+  background-color: var(--glow);
+  mask-image: radial-gradient(ellipse 29% 25% at 50% 52%, #000 30%, #0009 50%, #0003 72%, transparent);
+  opacity: 0;
+  transition: opacity .5s, background-color var(--ct) var(--ce);
+}
+.hero.is-on .hero-bloom { opacity: .58; }
+
+/* A single, feathered falloff for all three modes. The gradient ends inside the
+   layer, so the rotating colour field never exposes a rectangular edge. */
+.hero-layer.hero-wheel-wrap { inset: -35%; --k: .5882353; clip-path: circle(48%); }
+.hero-wheel {
+  position: absolute; inset: 0;
+  -webkit-mask-image: var(--m-prof);
+          mask-image: var(--m-prof);
+  -webkit-mask-size: 100% 100%;
+          mask-size: 100% 100%;
+}
+/* Fine stationary grain breaks up visible steps in dark sections of the halo. */
+.hero-wheel::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='154' height='154'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.84' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' d='M0 0H154V154H0Z' filter='url(%23f)'/%3E%3C/svg%3E");
+  opacity: .048;
+}
+
+/* The three faces of the halo, stacked inside the masked wheel and crossfaded by opacity:
+   .hero-spin  Spectrum: the hue wheel. Angle = hue, distance from the globe = purity. A white radial gradient
+               lies over the spectrum: pale at the inner edge of the picker band (--r0), fully saturated at the
+               outer edge (--r1). --k rescales the band to this layer's own units. It rotates with the wheel.
+   .hero-temp  Warm: the colour-temperature wheel. A mirrored loop, warmest (2200K) at six o'clock,
+               coolest (6500K) at twelve; the colours are written by JS (Kelvin to RGB). Same radial softness.
+   .hero-solid Sync: one flat colour (the colour the bulb shows) with the same radial profile. */
+
+.hero-spin, .hero-temp, .hero-solid {
+  position: absolute; inset: 0;
+  opacity: 0;
+  transition: opacity 800ms ease-in;      /* the outgoing face lingers a little, so the crossfade does not dip */
+}
+.hero[data-mode="spectrum"] .hero-spin,
+.hero[data-mode="warm"] .hero-temp,
+.hero[data-mode="sync"] .hero-solid { opacity: 1; transition-timing-function: ease-out; }
+
+.hero-spin {
+  background:
+    radial-gradient(closest-side, rgba(255,255,255,var(--pale)) calc(var(--r0) * var(--k)), rgba(255,255,255,0) calc(var(--r1) * var(--k))),
+    var(--spectrum, #76bdff);
+  background-size: 100% 100%;
+  transform: rotate(145deg);        /* starts with a calm blue at the top */
+  animation: hero-spin 40s linear infinite;
+  animation-play-state: paused;
+}
+.hero-temp {
+  background:
+    radial-gradient(closest-side, rgba(255,255,255,var(--pale-t)) calc(var(--r0) * var(--k)), rgba(255,255,255,0) calc(var(--r1) * var(--k))),
+    var(--temp-conic, #ffb46b);
+  background-size: 100% 100%;
+}
+.hero-solid {
+  background-color: var(--glow);
+  background-image: radial-gradient(closest-side, rgba(255,255,255,.28) calc(var(--r0) * var(--k)), rgba(255,255,255,0) calc(var(--r1) * var(--k)));
+  transition: opacity 800ms ease-in, background-color 1200ms ease;
+}
+.hero[data-mode="sync"] .hero-solid { transition: opacity 800ms ease-out, background-color 1200ms ease; }
+
+/* Only the glow moves. The mask, fixture and picker coordinates stay fixed. */
+.hero-wheel-wrap {
+  opacity: 0; transform: scale(.68);
+  transition: opacity .4s, transform .5s ease-in;
+}
+.hero.is-on .hero-wheel-wrap {
+  opacity: 1; transform: none;
+  transition: opacity .55s ease-out, transform .8s cubic-bezier(.18,.72,.25,1);
+}
+
+/* the hue wheel turns slowly; a picked colour holds it still so the loupe stays on its hue */
+.hero.is-on[data-mode="spectrum"]:not(.is-pick) .hero-spin { animation-play-state: running; }
+
+@keyframes hero-spin {
+  from { transform: rotate(145deg); }
+  to   { transform: rotate(505deg); }
+}
+
+/* Hanging fixture. The globe centre is at (220,150) in the logo's coordinates,
+   aligned with the centre of the colour field. */
+.hero-fixture { position: absolute; inset: 0; pointer-events: none; }
+.hero-bulb {
+  position: absolute; left: 36%; top: 22%; width: 28%; height: 42%;
+  padding: 0; border: 0; background: transparent; border-radius: 35% 35% 50% 50%;
+  color: #a2b7cc; cursor: pointer; pointer-events: auto;
+  transition: color var(--ct) var(--ce);
+}
+.hero-bulb svg {
+  width: 100%; height: 100%; display: block; overflow: visible; pointer-events: none;
+  transform: rotate(180deg);
+  filter: drop-shadow(0 -1px 3px #09102052);
+}
+.hero-bulb .bulb-trim { transition: filter .45s; filter: saturate(.32) brightness(.84); }
+.hero.is-on .hero-bulb .bulb-trim { filter: none; }
+.hero.is-on .hero-bulb { color: var(--glow); }
+.hero-cord {
+  position: absolute; left: 50%; bottom: 77%; width: clamp(4px, .4vw, 6px);
+  height: var(--cord-h, 23%); transform: translateX(-50%);
+  background: linear-gradient(90deg, #10121b, #444854 22%, #717783 38%, #424856 59%, #161925 92%);
+  box-shadow: 1px 0 3px #0004;
+}
+.hero-cord::after {
+  content: ''; position: absolute; inset: 0;
+  background-color: var(--glow); opacity: 0;
+  mask-image: linear-gradient(transparent 26%, #000);
+  transition: opacity .6s, background-color var(--ct) var(--ce);
+}
+.hero.is-on .hero-cord::after { opacity: .28; }
+@media (max-width: 1023.98px) {
+  .hero-cord { mask-image: linear-gradient(transparent, #000 52%); }
+}
+
+/* ---------- 2D picker ----------
+   The slider element is an invisible circle the size of the picker band (its focus ring shows for the keyboard);
+   the loupe stays above the fixture and follows a circular band. */
+.hero-track {
+  position: absolute; z-index: 2;
+  left: 50%; top: 50%;
+  width: var(--r1); aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  visibility: hidden;
+  pointer-events: none;
+}
+.hero.is-on .hero-track { visibility: visible; }
+.hero-track:focus-visible { outline: 2px solid var(--glow); outline-offset: 4px; }
+.hero-track[aria-disabled="true"]:focus-visible { outline: none; }
+
+.hero-lens {
+  --lens: 52px;                     /* set by JS from the stage size */
+  position: absolute; z-index: 2;
+  left: 50%; top: 50%;
+  width: var(--lens); height: var(--lens);
+  margin: calc(var(--lens) / -2) 0 0 calc(var(--lens) / -2);
+  pointer-events: none;
+  will-change: transform;           /* JS moves it every frame */
+}
+/* the loupe: a solid disc of the exact picked colour, a crisp light rim, a hairline of dark outside it so it
+   reads on bright and on dark parts of the glow, a soft deep shadow, and a faint glassy highlight on top */
+.hero-loupe {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(.88);
+  background-color: #ffb46b;
+  box-shadow:
+    inset 0 0 0 2px rgba(255,255,255,.9),
+    inset 0 0 0 3px rgba(0,0,0,.14),
+    0 0 0 1px rgba(0,0,0,.5),
+    0 2px 5px rgba(0,0,0,.45),
+    0 12px 28px rgba(0,0,0,.55);
+  transition: opacity 250ms ease, transform 220ms cubic-bezier(.3,.7,.3,1), box-shadow 220ms ease;
+}
+.hero-loupe::before {
+  content: '';
+  position: absolute;
+  left: 15%; right: 15%; top: 8%; height: 38%;
+  border-radius: 50% 50% 48% 48% / 80% 80% 38% 38%;
+  background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,0));
+}
+.hero.is-on.is-pick .hero-loupe { opacity: 1; transform: scale(1); }
+.hero.is-on.is-pick.is-dragging .hero-loupe {
+  transform: scale(1.08);
+  box-shadow:
+    inset 0 0 0 2px rgba(255,255,255,.95),
+    inset 0 0 0 3px rgba(0,0,0,.14),
+    0 0 0 1px rgba(0,0,0,.55),
+    0 3px 7px rgba(0,0,0,.5),
+    0 18px 38px rgba(0,0,0,.62);
+}
+/* The value follows the loupe inside the stage. */
+.hero-pill {
+  position: absolute; left: 50%; top: 50%;
+  --dx: 0px; --dy: -44px;
+  transform: translate(-50%, -50%) translate(var(--dx), var(--dy));
+  padding: 6px 10px;
+  border-radius: 999px;
+  font: 500 12px/1 var(--fm, 'JetBrains Mono', ui-monospace, monospace);
+  letter-spacing: .02em;
+  white-space: nowrap;
+  color: #f3f1ec;
+  background: rgba(14, 14, 17, .88);
+  border: 1px solid rgba(255,255,255,.2);
+  box-shadow: 0 6px 18px rgba(0,0,0,.5);
+  opacity: 0;
+  transition: opacity 300ms ease;
+  pointer-events: none;
+}
+.hero.is-on.is-pick.is-label .hero-pill { opacity: 1; }
+
+/* Anchor the phone caption to the controls even when the stage is narrower than its box. */
+.hero-caption {
+  position: absolute; z-index: 2;
+  left: 0; right: 0; bottom: -24px;
+  display: grid;
+  font: 600 14px/1.4 'Manrope', system-ui, sans-serif;
+  color: var(--ink2);
+  pointer-events: none;
+}
+.hero-caption span { transition: opacity 400ms ease; }
+.hero-caption > span { grid-area: 1 / 1; display: flex; justify-content: center; align-items: center; gap: 8px; white-space: nowrap; }
+.hero-caption .on { opacity: 0; }
+.hero.is-on .hero-caption .off { opacity: 0; }
+.hero.is-on .hero-caption .on { opacity: 1; transition-delay: .25s; }
+.hero-caption .hero-hint::before { content: '\00b7'; margin-right: 8px; }
+.hero[data-mode="sync"] .hero-caption .hero-hint { display: none; }      /* no picking in Sync, so no hint */
+@media (max-width: 339px) { .hero-caption .hero-hint { display: none; } }
+
+/* colour readout: round swatch + label */
+.hero-swatch {
+  flex: none;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.4);
+  background-color: #ffb46b;
+  transition: background-color var(--ct) var(--ce);
+}
+.hero-rlabel { font: 600 15px/1.3 'Manrope', system-ui, sans-serif; color: var(--mute); }
+.hero-caption .hero-rlabel { font-size: 14px; }
+.hero-readout, .hero-note { display: none; }
+
+/* ---------- controls ---------- */
+.hero-controls {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 14px;
+}
+.hero-chip, .hero-cta a {
+  font: 600 15px/1 'Manrope', system-ui, sans-serif;
+  color: var(--ink);
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255,255,255,.04);
+  min-height: 44px;
+  padding: 0 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 600ms ease, background-color 300ms ease, color 300ms ease;
+}
+.hero-chip:hover, .hero-cta a:hover { background: rgba(255,255,255,.08); }
+.hero-modes {
+  display: flex; gap: 10px;
+  opacity: .55; transition: opacity .35s;
+}
+.hero.is-on .hero-modes { opacity: 1; }
+.hero-chip { flex: none; white-space: nowrap; }
+.hero-chip:disabled { cursor: default; pointer-events: none; }
+.hero-chip { padding: 0 20px; }
+.hero-chip[aria-pressed="true"] { border-color: var(--glow); background: rgba(255,255,255,.1); }
+
+.hero-cta {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;
+  margin-top: clamp(16px, 2.6svh, 24px);
+}
+.hero-cta a { min-height: 48px; padding: 0 28px; font-size: 16px; }
+.hero-cta .hero-primary {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: #0b0b0d;
+  transition: background-color 600ms ease, border-color 600ms ease;
+}
+.hero-cta .hero-primary:hover { background: var(--ac); filter: none; opacity: .9; }
+
+.hero :focus-visible { outline: 2px solid var(--glow); outline-offset: 3px; }
+.hero-bulb:focus-visible { outline-offset: 6px; }
+
+@media (max-width: 480px) {
+  .hero-cta { gap: 12px; }
+  .hero-cta a { padding: 0 16px; font-size: 14px; }
+  .hero-chip { padding: 0 11px; font-size: 14px; }
+  .hero-modes { gap: 6px; }
+}
+
+/* ---------- desktop: three columns ----------
+   left: wordmark, tagline, CTAs | centre: the stage | right: the light panel.
+   The stage is as tall as the screen allows (hero is exactly one screen), capped at 640px.
+   The grid is as wide as the rest of the page (--wmax; .hero already carries the page's side padding --px). */
+@media (min-width: 1024px) {
+  .hero {
+    --S: max(330px, min(640px, 100svh - 145px, 47vw));
+    min-height: max(480px, 100svh - 65px);
+  }
+  @media (min-width: 1700px) {
+    .hero { --S: max(330px, min(720px, 100svh - 145px)); }
+  }
+  .hero-inner {
+    display: grid;
+    max-width: var(--wmax);
+    grid-template-columns: minmax(0, 1fr) calc(var(--S) * .96) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr);
+    column-gap: clamp(14px, 1.4vw, 24px);
+    align-items: start;
+    text-align: left;
+  }
+  .hero-copy {
+    grid-column: 1; grid-row: 2;
+    align-items: flex-start;
+    container-type: inline-size;
+  }
+  .hero-title { font-size: min(16.6cqw, 92px); }
+  .hero-sub { margin-top: 24px; font-size: clamp(16px, 1.35vw, 18px); }
+  .hero-features { flex-direction: column; gap: 9px; margin-top: 18px; font-size: 16px; }
+  .hero-features li { gap: 12px; }
+  .hero-cta { grid-column: 1; grid-row: 3; justify-content: flex-start; gap: 16px; margin-top: 28px; }
+  .hero-cta a { padding: 0 clamp(12px, 4vw - 34px, 24px); }
+
+  .hero-stagebox {
+    grid-column: 2; grid-row: 1 / -1; align-self: center; justify-self: center;
+    width: var(--S); height: var(--S);
+    margin: 0;
+    container-type: normal;
+  }
+  .hero-stage { width: 100%; }
+
+  .hero-caption { display: none; }
+
+  .hero-controls {
+    grid-column: 3; grid-row: 1 / -1;
+    align-self: center; justify-self: end;
+    flex-direction: column; flex-wrap: nowrap;
+    width: min(100%, 272px); gap: 24px;
+  }
+  .hero-panel {
+    width: 100%; align-items: stretch;
+    padding: clamp(18px, 1.6vw, 24px);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: linear-gradient(145deg, #ffffff08, transparent), #0e0e12e6;
+  }
+  .hero-modes { flex-direction: column; gap: 12px; }
+  .hero-chip { width: 100%; }
+  .hero-status {
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    gap: 8px; min-height: 70px; padding-top: 18px; margin-top: 20px;
+    border-top: 1px solid var(--line);
+  }
+  .hero.is-on .hero-readout {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+  }
+  .hero-readout .hero-rlabel { color: var(--ink2); }
+  .hero-note { display: block; font: 600 14px/1.45 var(--f); color: var(--mute); }
+  .hero-note span { display: none; }
+  .hero:not(.is-on) .hero-note .off,
+  .hero.is-on .hero-note .on,
+  .hero[data-mode=spectrum] .hero-note .m-spectrum,
+  .hero[data-mode=warm] .hero-note .m-warm { display: inline; }
+  .hero.is-on[data-mode=sync] .hero-note { display: none; }
+}
+
+/* Two-position switch, with design references from Uiverse.io
+   From Uiverse.io by Pradeepsaranbishnoi - https://uiverse.io/Pradeepsaranbishnoi/honest-penguin-58
+   MIT License, Copyright (c) Pradeepsaranbishnoi (Pradeep Saran)
+   From Uiverse.io by bandirevanth - https://uiverse.io/bandirevanth/wonderful-dog-56
+   MIT License, Copyright (c) bandirevanth (Bandi Revanth)
+   From Uiverse.io by m1her - https://uiverse.io/m1her/odd-fireant-56
+   MIT License, Copyright (c) m1her (Maher Nas) */
+.wall-switch {
+  display: inline-grid; flex: none; place-items: center;
+  width: 72px; height: 44px; padding: 0;
+  border: 0; border-radius: 24px; background: transparent;
+  cursor: pointer; touch-action: manipulation;
+}
+.rocker-well {
+  display: grid; grid-template-columns: 1fr 1fr; align-items: center; justify-items: center;
+  position: relative; width: 100%; height: 40px; padding: 3px;
+  border: 1px solid #ffffff24; border-radius: inherit;
+  background: #18181d; box-shadow: inset 0 2px 4px #0005;
+  transition: border-color .2s;
+}
+.rocker-well::before, .rocker-well::after {
+  content: ''; z-index: 1; width: 10px; height: 10px;
+  border-radius: 50%; border: 1.75px solid #25252b;
+}
+.rocker-well::after { width: 2px; height: 11px; border: 0; border-radius: 2px; background: #a6a6b0; }
+.rocker-face {
+  position: absolute; inset: 3px auto 3px 3px; width: calc(50% - 3px);
+  background: #e0dfe3; border-radius: 24px; box-shadow: 0 2px 4px #0005;
+  transition: transform .22s ease, background-color var(--ct) var(--ce);
+}
+.wall-switch[aria-checked=true] .rocker-face { transform: translateX(100%); background-color: var(--ac); }
+.wall-switch[aria-checked=true] .rocker-well::before { border-color: #a6a6b0; }
+.wall-switch[aria-checked=true] .rocker-well::after { background: #19191c; }
+.wall-switch:hover .rocker-well { border-color: #ffffff54; }
+.hero .wall-switch:focus-visible { border-radius: 24px; }
+@media (min-width: 1024px) {
+  .wall-switch { width: 92px; height: 48px; }
+  .rocker-well { height: 100%; }
+  .hero-chip[aria-pressed=true] { background: color-mix(in srgb, var(--glow) 10%, #141416); }
+}
+@media (min-width:1024px) and (max-width:1199px) {
+  .hero-cta { gap: 10px; }
+  .hero-cta a { padding: 0 10px; font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .hero-chip { font-size: 13px; padding: 0 8px; }
+  .hero-cta a { padding: 0 12px; }
+  .hero-title { font-size: 12.5vw; }
+  .wall-switch { width: 62px; }
+  .hero-controls { gap: 10px; }
+  .fn { gap: 0; }
+  .fn a { padding-inline: 8px; font-size: 14px; }
+}
+@media (max-width: 355px) {
+  .hero-chip { padding-inline: 6px; }
+  .hero-modes { gap: 4px; }
+  .hero-controls { gap: 8px; }
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .hero *, .hero *::before, .hero *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  /* no outflow, no breathing, no drift: the light is simply there, with a short fade */
+  .hero .hero-wheel-wrap { transform: none; }
+  .hero .hero-wheel-wrap, .hero .hero-spin, .hero .hero-temp, .hero .hero-bloom, .hero .hero-pill,
+  .hero .hero-cord::after, .hero .hero-note span { transition: opacity .3s ease !important; }
+  .hero .hero-loupe, .hero .hero-solid { transition: opacity .3s ease, background-color .3s ease !important; }
+  .hero .hero-swatch { transition: background-color .3s ease !important; }
+  .hero .hero-title { transition: text-shadow .3s ease !important; }
+  .hero-spin { transform: rotate(145deg); }
+}
+
+</style>
+<noscript>
+<style>
+.hero-controls,.hero-stagebox,#features,#download .sub,#start .sh,#start .up{display:none}
+.hero-inner{display:flex;justify-content:center;text-align:center}
+.hero-copy{align-items:center;container-type:normal}
+.hero-title{font-size:clamp(40px,8.5vw,92px)}
+.hero-cta{justify-content:center}
+</style>
+</noscript>
+</head>
+<body id="top">
+<nav aria-label="Main">
+<div class="w nb">
+<a class="br" href="#top"><img src="./wizlight.webp" alt="" width="24" height="24">WizLight</a>
+<div class="nl">
+<a href="#download">Download</a>
+<a class="nav-docs" href="https://github.com/Namans12/wiz2/tree/master/docs" target="_blank" rel="noopener">Docs</a>
+<a class="b" href="https://github.com/Namans12/wiz2" target="_blank" rel="noopener" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a>
+</div>
+</div>
+</nav>
+<main>
+<section id="hero" class="hero" aria-labelledby="hero-title" data-mode="spectrum">
+  <div class="hero-inner">
+    <div class="hero-copy">
+      <h1 class="hero-title" id="hero-title">WizLight</h1>
+      <p class="hero-sub">Control Philips WiZ bulbs over Wi-Fi.</p>
+      <ul class="hero-features" role="list">
+        <li>Screen sync</li>
+        <li>Clap detection</li>
+        <li>Colour controls</li>
+      </ul>
+    </div>
+
+    <div class="hero-stagebox">
+    <div class="hero-stage" id="hero-stage">
+      <div class="hero-layer hero-rim" aria-hidden="true"></div>
+      <div class="hero-layer hero-wheel-wrap" aria-hidden="true"><div class="hero-wheel"><div class="hero-spin"></div><div class="hero-temp"></div><div class="hero-solid"></div></div></div>
+      <div class="hero-layer hero-bloom" aria-hidden="true"></div>
+
+      <div class="hero-fixture">
+        <span class="hero-cord" aria-hidden="true"></span>
+        <button type="button" class="hero-bulb" id="hero-bulb" aria-pressed="false" aria-label="Switch the light on">
+          <svg viewBox="84 14 272 408" aria-hidden="true" fill="none">
+            <defs>
+              <path id="glass" d="M220 19A131 131 0 0 1 322 232C296 264 290 281 286 309Q283 334 260 334H180Q157 334 154 309C150 281 144 264 118 232A131 131 0 0 1 220 19Z"/>
+              <!-- Feather only the outside of the glass, fading out before the socket. -->
+              <linearGradient id="glass-shadow-ink" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="334">
+                <stop offset=".87" stop-color="#000" stop-opacity=".6"/>
+                <stop offset=".985" stop-color="#000" stop-opacity="0"/>
+              </linearGradient>
+              <filter id="glass-feather" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+                <feGaussianBlur stdDeviation="2.3"/>
+              </filter>
+              <radialGradient id="frost" gradientUnits="userSpaceOnUse" cx="220" cy="149" r="145">
+                <stop stop-color="#fff" stop-opacity=".97"/>
+                <stop offset=".22" stop-color="#fff" stop-opacity=".83"/>
+                <stop offset=".52" stop-color="#fff" stop-opacity=".48"/>
+                <stop offset=".78" stop-color="#f7fcff" stop-opacity=".21"/>
+                <stop offset="1" stop-color="#ebf6ff" stop-opacity=".08"/>
+              </radialGradient>
+              <linearGradient id="glass-edge">
+                <stop stop-color="#0a3253" stop-opacity=".32"/>
+                <stop offset=".12" stop-color="#4677ae" stop-opacity=".05"/>
+                <stop offset=".45" stop-color="white" stop-opacity="0"/>
+                <stop offset=".86" stop-color="white" stop-opacity=".05"/>
+                <stop offset="1" stop-color="#3a617e" stop-opacity=".18"/>
+              </linearGradient>
+              <linearGradient id="enamel" x2=".25" y2="1">
+                <stop stop-color="#3977a6"/><stop offset=".44" stop-color="#164b77"/><stop offset=".9" stop-color="#0b2e52"/>
+              </linearGradient>
+              <linearGradient id="cap">
+                <stop stop-color="#124579"/><stop offset=".28" stop-color="#246db8"/>
+                <stop offset=".68" stop-color="#449aeb"/><stop offset=".71" stop-color="#bce3ff"/>
+                <stop offset=".95" stop-color="#edf9ff"/>
+              </linearGradient>
+              <linearGradient id="thread">
+                <stop stop-color="#6eafe4"/><stop offset=".55" stop-color="#c3e3fd"/><stop offset="1" stop-color="#fff"/>
+              </linearGradient>
+              <linearGradient id="collar">
+                <stop stop-color="#0c1624"/><stop offset=".35" stop-color="#384a60"/>
+                <stop offset=".68" stop-color="#92a2b4"/><stop offset=".8" stop-color="#455768"/><stop offset="1" stop-color="#101823"/>
+              </linearGradient>
+              <circle id="pad" r="4.7" stroke-width="5" fill="#b9ffe1"/>
+              <g id="traces" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M184 331V276Q184 271 180 267L139 226Q135 222 135 217V188
+                         M197 331V238L181 189L168 176V147 M208 331V276Q208 272 212 268L227 253V166
+                         M208 252L213 247V204Q213 200 209 196L197 184V147
+                         M227 197L242 182V147 M220 331V292 M231 331V276
+                         M243 331V236L259 189L271 177V147 M255 331V254Q255 248 260 243L295 208V168
+                         M265 239H286L322 203V150 M255 293L270 278V263"/>
+                <path stroke-width="4.3" d="M143 231H161L171 241V258M168 255V274M184 253V240L157 213
+                         M257 232L279 210V194M309 216V181"/>
+                <use href="#pad" x="135" y="188"/><use href="#pad" x="157" y="213"/>
+                <use href="#pad" x="168" y="147"/><use href="#pad" x="197" y="147"/>
+                <use href="#pad" x="227" y="166"/><use href="#pad" x="242" y="147"/>
+                <use href="#pad" x="271" y="147"/><use href="#pad" x="295" y="168"/>
+                <use href="#pad" x="322" y="150"/><use href="#pad" x="231" y="276"/>
+                <use href="#pad" x="270" y="263"/><circle cx="309" cy="181" r="3.6" fill="#b9ffe1" stroke-width="4"/>
+                <circle cx="279" cy="194" r="3.7" fill="#d1ffec" stroke-width="3.5"/>
+                <circle cx="168" cy="274" r="2.1"/><circle cx="220" cy="292" r="1"/>
+              </g>
+            </defs>
+            <use class="glass-outline" href="#glass" stroke="url(#glass-shadow-ink)" stroke-width="13" filter="url(#glass-feather)"/>
+            <use href="#glass" fill="currentColor"/>
+            <use href="#glass" fill="url(#frost)"/>
+            <use href="#glass" fill="url(#glass-edge)"/>
+            <g class="bulb-trim">
+              <!-- Strain relief, blue ceramic contact and two pale screw threads -->
+              <rect x="207" y="399" width="26" height="27" rx="5" fill="url(#collar)" stroke="#101d2f" stroke-width="3"/>
+              <path d="M185 394Q191 418 208 418H232Q249 418 255 394Z" fill="url(#cap)" stroke="#0c3158" stroke-width="9"/>
+              <path d="M169 334H271V385Q271 402 254 402H186Q169 402 169 385Z" fill="url(#cap)" stroke="#0c3158" stroke-width="10" stroke-linejoin="round"/>
+              <path d="M177 359L263 351M177 378L263 370" stroke="#0c3158" stroke-width="22" stroke-linecap="round"/>
+              <path d="M177 359L263 351M177 378L263 370" stroke="url(#thread)" stroke-width="10" stroke-linecap="round"/>
+              <use href="#traces" stroke="#063c39" opacity=".35" y="-1.5"/>
+              <use href="#traces" stroke="#169d70"/>
+              <use href="#glass" stroke="url(#enamel)" stroke-width="10"/>
+            </g>
+            <path d="M115 147Q116 107 144 77M160 64Q185 47 215 45M245 48Q263 52 277 62" stroke="white" stroke-opacity=".94" stroke-width="9" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <span class="hero-track" id="hero-track" role="slider" tabindex="0" aria-label="Light colour" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" aria-valuetext="Colour loop"></span>
+      <span class="hero-lens" aria-hidden="true"><span class="hero-loupe"></span><span class="hero-pill"></span></span>
+    </div>
+      <p class="hero-caption" aria-hidden="true"><span class="off">Tap the switch or the bulb.</span><span class="on"><span class="hero-swatch"></span><span class="hero-rlabel">Colour loop</span><span class="hero-hint">Tap or drag to pick</span></span></p>
+    </div>
+
+    <div class="hero-controls">
+      <button type="button" class="wall-switch" id="hero-toggle" role="switch" aria-checked="false" aria-label="Light switch">
+        <span class="rocker-well" aria-hidden="true">
+          <span class="rocker-face"></span>
+        </span>
+      </button>
+      <div class="hero-panel">
+        <div class="hero-modes" role="group" aria-label="Light colour mode">
+          <button type="button" class="hero-chip" data-mode="spectrum" aria-pressed="true">Spectrum</button>
+          <button type="button" class="hero-chip" data-mode="warm" aria-pressed="false">Warm</button>
+          <button type="button" class="hero-chip" data-mode="sync" aria-pressed="false">Sync</button>
+        </div>
+        <div class="hero-status">
+          <p class="hero-readout"><span class="hero-swatch"></span><span class="hero-rlabel">Colour loop</span></p>
+          <p class="hero-note" aria-hidden="true"><span class="off">Tap the switch or the bulb.</span><span class="on"><span class="m-spectrum">Drag to pick a colour.</span><span class="m-warm">Drag to set the warmth.</span></span></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-cta">
+      <a class="hero-primary" href="#download">Download</a>
+      <a class="hero-secondary" href="https://github.com/Namans12/wiz2" target="_blank" rel="noopener">View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+
+<section id="download" aria-labelledby="dl-h">
+<div class="w">
+<div class="sh rv">
+<h2 id="dl-h">Download</h2>
+<p class="lead">Choose your platform to get started. WizLight is free and open source.</p>
+</div>
+<div class="g4" id="cards"></div>
+<noscript><a class="b" href="https://github.com/Namans12/wiz2/archive/refs/heads/master.zip">Download source (.zip)</a></noscript>
+<p class="meta rv" id="meta"><a class="u" href="https://github.com/Namans12/wiz2/releases" target="_blank" rel="noopener">GitHub releases</a></p>
+<div class="sub">
+<h3 class="rv">First run</h3>
+<ul class="fr rv" id="fr"></ul>
+</div>
+<div class="sub">
+<h3 class="rv">Before you start</h3>
+<div class="g3" id="bs"></div>
+</div>
+</div>
+</section>
+
+<section id="features" aria-labelledby="ft-h">
+<div class="w">
+<div class="sh rv"><h2 id="ft-h">What it does</h2></div>
+<div class="fg" id="fg"></div>
+<div class="lat rv" id="lat"></div>
+</div>
+</section>
+
+<section id="start" aria-labelledby="qs-h">
+<div class="w">
+<div class="sh rv">
+<h2 id="qs-h">Run from source</h2>
+<p class="lead">WizLight requires Python 3.10 or newer. These commands use Python 3.10, the version used for release builds. For the CLI examples, open another terminal in the project folder and activate the same virtual environment.</p>
+</div>
+<div class="qs" id="qs"></div>
+<p class="more rv"><a class="u" href="https://github.com/Namans12/wiz2/blob/master/docs/commands.md" target="_blank" rel="noopener">Full command reference</a><a class="up" href="#top" aria-label="Back to top"><span>Back to top</span><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5V4.5M5.5 11L12 4.5 18.5 11"/></svg></i></a></p>
+</div>
+</section>
+</main>
+
+<footer>
+<div class="w">
+<div class="fb">
+<div class="fl"><img src="./wizlight.webp" alt="" width="24" height="24"><b>WizLight</b><a href="https://github.com/Namans12/wiz2/blob/master/LICENSE" target="_blank" rel="noopener">MIT licence</a></div>
+<div class="fn">
+<a href="https://github.com/Namans12/wiz2" target="_blank" rel="noopener">GitHub</a>
+<a href="https://github.com/Namans12/wiz2/releases" target="_blank" rel="noopener">Releases</a>
+<a href="https://github.com/Namans12/wiz2/tree/master/docs" target="_blank" rel="noopener">Docs</a>
+<a href="https://github.com/Namans12/wiz2/issues" target="_blank" rel="noopener">Report an issue</a>
+</div>
+</div>
+<div class="fb2">
+<p class="nt">Not affiliated with Signify or Philips WiZ.</p>
+</div>
+</div>
+</footer>
+
+<script>
+{
+const REPO = "https://github.com/Namans12/wiz2";
+const SRC = REPO + "/archive/refs/heads/master.zip";
+const androidGuide = REPO + "/blob/master/docs/commands.md#android";
+const T = { clone: "git clone " + REPO + ".git" };
+
+const $ = s => document.querySelector(s);
+const ico = (p, s = 22) => '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p + '</svg>';
+const ext = (h, t, c) => '<a' + (c ? ' class="' + c + '"' : '') + ' href="' + h + '" target="_blank" rel="noopener">' + t + '</a>';
+
+const I = {
+  win: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 12h17M12 3.5v17"/>',
+  and: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  mac: '<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/>',
+  src: '<path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+  scr: '<rect x="3" y="4" width="18" height="12" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M8 21h8M12 16v5"/>',
+  bolt: '<path d="M13 2.5L4.5 13.5H11L10 21.5l8.5-11H12z"/>',
+  wave: '<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>',
+  drop: '<path d="M12 3c3.5 4.2 6 7.2 6 10.5a6 6 0 0 1-12 0C6 10.2 8.5 7.2 12 3z"/>',
+  tv: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 3l4 4 4-4"/>',
+  term: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 10l3 2-3 2M13 15h4"/>',
+  wifi: '<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.7 16a5 5 0 0 1 6.6 0"/><circle cx="12" cy="19.5" r=".8"/>',
+  tog: '<rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="2.5"/>',
+  shd: '<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>'
+};
+
+/* visitor's platform: "and" | "win" | "mac" | "" (no card is tagged for iPhone/iPad, Linux, ChromeOS, unknown) */
+/*DETECT*/
+const detect = (ua, pf, tp) => {
+  const s = pf + " " + ua;
+  return /android/i.test(s) ? "and"
+    : /iphone|ipad|ipod|crios|fxios|edgios/i.test(ua) ? ""
+    : /windows|win32|win64/i.test(s) ? "win"
+    : /mac/i.test(s) && !(tp > 1) ? "mac" : "";   /* iPadOS in desktop mode reports Macintosh + touch points */
+};
+/*ENDDETECT*/
+const ua = navigator.userAgent;
+const pf = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+const me = detect(ua, pf, navigator.maxTouchPoints);
+// A Mac user agent alone cannot confirm compatibility with an Apple Silicon DMG.
+const preferred = me === "mac" ? "" : me;
+const deviceTag = '<span class="tag">For this device</span>';
+
+/* Source links remain usable before release and during the local manifest lookup. */
+const platforms = [
+  { id: "win", t: "Windows", files: [["Installer (.exe)", "exe"], ["Portable (.zip)", "zip"]] },
+  { id: "and", t: "Android", n: "Android 7.0+ · One APK for phones and TVs", files: [["Download .apk", "apk"]] },
+  { id: "mac", t: "macOS", n: "Apple Silicon only", files: [["Download .dmg", "arm"]] },
+  { id: "src", t: "Source code" }
+];
+function sourceLinks(id) {
+  if (id === "src") return ext(SRC, "Download .zip", "b") +
+    '<button class="b" type="button" data-copy="clone" data-sel="cl">Copy clone command</button><code class="cl" id="cl" hidden>' + T.clone + '</code>';
+  if (id === "and") return ext(androidGuide, "Build for Android", "b setup-link");
+  return '<a class="b setup-link" href="#start">Run from source</a>';
+}
+$("#cards").innerHTML = platforms.map(c =>
+  '<div class="c rv' + (c.id === preferred ? " me" : "") + '">' +
+    '<div class="ct">' + ico(I[c.id]) + (c.id === preferred ? deviceTag : "") + '</div>' +
+    '<h3>' + c.t + '</h3>' + (c.n ? '<p class="n">' + c.n + '</p>' : "") +
+    '<div class="cb2" data-platform="' + c.id + '">' + sourceLinks(c.id) + '</div>' +
+  '</div>'
+).join("");
+
+function firstRun(files = {}) {
+  let windows = "Follow the PowerShell steps below to run WizLight from source.";
+  if (files.exe && files.zip) windows = "Run the installer or unzip the portable build and open WizLight.exe.";
+  else if (files.exe) windows = "Run the WizLight installer.";
+  else if (files.zip) windows = "Unzip the portable build and open WizLight.exe.";
+  const mac = files.arm
+    ? "Open the DMG and drag WizLight into Applications. This build is not notarised."
+    : "Follow the Terminal steps below.";
+  const android = files.apk
+    ? "Install the same APK on your phone or Android TV. Open WizLight Sync and select Find lights."
+    : "Use the Android build guide to create and install the APK.";
+  $("#fr").innerHTML = [
+    ["Windows", windows],
+    ["macOS", mac + " Allow Screen Recording for sync. Enable Microphone only for clap detection. Restart after changing permissions."],
+    ["Android", android]
+  ].map(([name, text]) => "<li><b>" + name + "</b><span>" + text + "</span></li>").join("");
+}
+firstRun();
+
+async function markMacDownload() {
+  if (me !== "mac" || !navigator.userAgentData?.getHighEntropyValues) return;
+  try {
+    const { architecture } = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+    if (architecture !== "arm") return;
+    const link = $('#cards [data-platform="mac"] a');
+    const card = link.closest(".c");
+    card.classList.add("me");
+    card.querySelector(".ct").insertAdjacentHTML("beforeend", deviceTag);
+    link.classList.add("p");
+  } catch { /* The card already names the required chip. */ }
+}
+
+// scripts/update_site_release.py verifies the stable tag at publish time.
+// No visitor needs a GitHub API request or credentials.
+async function showRelease({ version, files }) {
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version) || !files) return;
+  const base = REPO + "/releases/download/v" + version + "/";
+  if (files.arm !== "WizLight-" + version + "-macOS-arm64.dmg") files = { ...files, arm: null };
+  const valid = name => typeof name === "string" && /^[A-Za-z0-9._-]+$/.test(name);
+  let published = false;
+  for (const platform of platforms) {
+    const available = platform.files?.filter(([, key]) => valid(files[key]));
+    if (!available?.length) continue;
+    const container = $('#cards [data-platform="' + platform.id + '"]');
+    const focused = container.contains(document.activeElement);
+    container.innerHTML = available.map(([label, key], i) =>
+      ext(base + files[key], label, "b" + (i === 0 && platform.id === preferred ? " p" : ""))
+    ).join("");
+    if (focused) container.firstElementChild.focus({ preventScroll: true });
+    published = true;
+  }
+  if (published) {
+    firstRun(files);
+    $("#meta").insertAdjacentHTML("afterbegin", "Version " + version + " &middot; " +
+      (files.sums === "SHA256SUMS.txt" ? ext(base + files.sums, files.sums, "u") + " &middot; " : ""));
+    if (files.arm) await markMacDownload();
+  }
+}
+async function checkRelease() {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
+  $("#cards").setAttribute("aria-busy", "true");
+  try {
+    const res = await fetch("./release.json", { signal: controller.signal });
+    if (res.ok) await showRelease(await res.json());
+  } catch { /* Source and documentation links are already in place. */ }
+  finally {
+    clearTimeout(timeout);
+    $("#cards").removeAttribute("aria-busy");
+  }
+}
+checkRelease();
+
+$("#bs").innerHTML = [
+  ["wifi", "Same Wi-Fi", "Your bulbs and your device are on the same <span class=\"nw\">Wi-Fi</span> network."],
+  ["tog", "Local communication", "Turned on in the WiZ app."],
+  ["shd", "UDP 38899 and 38900", "Allowed on your network."]
+].map(x => '<div class="bs rv">' + ico(I[x[0]]) + "<div><b>" + x[1] + "</b><span>" + x[2] + "</span></div></div>").join("");
+
+/* features */
+$("#fg").innerHTML = [
+  ["scr", "Screen sync", "Your bulbs follow what’s on screen: films, YouTube, games. Cinematic colour extraction with adaptive frame rate and smoothing."],
+  ["bolt", "Fast local link", "Talks to bulbs directly over UDP on your network, no cloud."],
+  ["wave", "Clap to toggle", "The desktop app adapts to room noise and can listen for a single or double clap."],
+  ["drop", "Colour that matches the bulb", "Colour mapping tuned for WiZ full-colour bulbs, with explicit white-channel handling so colours don’t wash out."],
+  ["tv", "Android screen capture", "Sync from a phone or Android TV. Use the TV remote to choose a light, adjust the colour or play a video from USB."],
+  ["term", "Tray, presets and CLI", "Quick tray controls, presets, a per-bulb dashboard, and a <code>wizlight</code> command for scripts."]
+].map(x => '<div class="f rv">' + ico(I[x[0]]) + "<h3>" + x[1] + "</h3><p>" + x[2] + "</p></div>").join("");
+
+$("#lat").innerHTML = [
+  ["Keep-awake link", "about 18 ms", 15, "a"],
+  ["Single update with the bulb asleep", "about 117 ms", 100, ""]
+].map(x => '<div class="lr"><div class="ll"><span>' + x[0] + "</span><span>" + x[1] + '</span></div><div class="tr" aria-hidden="true"><i class="' + x[3] + '" style="width:' + x[2] + '%"></i></div></div>').join("") +
+  "<p>Medians from 40 updates per test on one WiZ bulb. The keep-awake test timed confirmation of the new state. The sleeping-bulb test timed the first reply, with 6 of 40 updates unanswered. Neither test measured visible light output.</p>";
+
+/* quick start */
+const setup = (create, activate) => [
+  T.clone, "cd wiz2", create + " -m venv .venv", activate,
+  "python -m pip install -r requirements.txt", "python -m pip install -e . --no-deps", "python -m src.gui"
+];
+const K = [
+  ["Windows · PowerShell", setup("py -3.10", ".\\.venv\\Scripts\\Activate.ps1")],
+  ["macOS · Terminal", setup("python3.10", "source .venv/bin/activate")],
+  ["Command line", ["wizlight discover", "wizlight on", "wizlight color 255 80 20", "wizlight temp 4000"]]
+];
+$("#qs").innerHTML = K.map((k, i) => {
+  T["k" + i] = k[1].join("\n");
+  return '<div class="cbk rv"><div class="ch"><span>' + k[0] + '</span><button class="b" type="button" data-copy="k' + i + '" data-sel="c' + i + '">Copy</button></div>' +
+    '<pre tabindex="0"><code id="c' + i + '">' + k[1].join("\n") + "</code></pre></div>";
+}).join("");
+
+/* copy */
+const flash = (b, t) => {
+  if (!b.dataset.o) b.dataset.o = b.textContent;
+  b.textContent = t;
+  clearTimeout(b._t);
+  b._t = setTimeout(() => { b.textContent = b.dataset.o; }, 1500);
+};
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-copy]");
+  if (!b) return;
+  try {
+    await navigator.clipboard.writeText(T[b.dataset.copy]);
+    flash(b, "Copied");
+  } catch (err) {
+    const el = document.getElementById(b.dataset.sel);
+    if (el) {
+      el.hidden = false;
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+    }
+    flash(b, "Selected");
+  }
+});
+
+{
+  const hero = document.getElementById('hero');
+  if (hero) {
+    const root = document.documentElement;
+    const stage = hero.querySelector('#hero-stage');
+    const bulb = hero.querySelector('#hero-bulb');
+    const toggle = hero.querySelector('#hero-toggle');
+    const chips = Array.from(hero.querySelectorAll('.hero-chip'));
+    const lensEl = hero.querySelector('.hero-lens');
+    const loupe = hero.querySelector('.hero-loupe');
+    const pill = hero.querySelector('.hero-pill');
+    const track = hero.querySelector('#hero-track');
+    const cord = hero.querySelector('.hero-cord');
+    const preview = new URLSearchParams(location.search);
+    if (preview.get('edge') === 'off') bulb.querySelector('.glass-outline').remove();
+    const swatches = Array.from(hero.querySelectorAll('.hero-swatch'));
+    const labels = Array.from(hero.querySelectorAll('.hero-rlabel'));
+    const spin = hero.querySelector('.hero-spin');
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    const OFF_GLOW = '#d6d6d6';
+    // Screen sync demo: the colours the bulb steps through, each held for SYNC_HOLD ms. The glass and the halo
+    // crossfade between them over ~1.2s (CSS).
+    const SYNC = ['#2f6bff', '#ff7a2f', '#19c2a0', '#c63fff', '#ffd23f', '#ff3f6c'];
+    const SYNC_HOLD = 3000;
+
+    // ---- the 2D picker ----
+    // Angle around the globe = hue (Spectrum) or temperature (Warm). Distance from the globe centre = purity /
+    // softness, inside a band: S0 (pale) .. S1 (full). Units: fractions of half the stage. Keep in step
+    // with --r0 / --r1 in the CSS (the white-to-clear gradient laid over the colours).
+    // At every angle the inner radius clears the end of the socket (.57)
+    // plus the loupe. The gradient and the interaction use the same radii.
+    const S0 = .68, S1 = .87, PALE = .43, PALE_T = .28;
+    stage.style.setProperty('--r0', S0 * 100 + '%');
+    stage.style.setProperty('--r1', S1 * 100 + '%');
+    stage.style.setProperty('--pale', PALE);
+    stage.style.setProperty('--pale-t', PALE_T);
+    // Share the wheel's colour stops with the picker so a pick matches what is seen.
+    const STOPS = [[0,56],[30,55],[60,55],[90,52],[120,50],[150,50],[180,52],[210,58],[240,66],[270,62],[300,58],[330,58],[360,56]];
+    const hslRGB = (h, l) => {
+      const a = Math.min(l, 1 - l);
+      const f = (n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+      return [f(0), f(8), f(4)];
+    };
+    const STOP_RGB = STOPS.map(([h,l]) => hslRGB(h, l / 100).map(Math.round));
+
+    // ---- colour temperature (Warm) ----
+    // Kelvin to RGB: Tanner Helland's approximation of black-body light. The range is 2200K (candle amber) to
+    // 6500K (cool daylight). Around the circle the scale is a mirrored loop, linear in mireds (1e6 / K, which is
+    // even to the eye): 2200K at six o'clock (behind the cap), 2700K warm white, 4000K neutral, 6500K at twelve,
+    // the same on both sides. No seam, so nothing to hide, and every angle is one exact temperature.
+    const K_WARM = 2200, K_COOL = 6500, K_DEFAULT = 2700;
+    const M_WARM = 1e6 / K_WARM, M_COOL = 1e6 / K_COOL;
+    const kelvinRGB = (K) => {
+      const t = K / 100;
+      const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+      const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+      const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+      // A visible cool cast at daylight on a screen whose white point is ~6500 K.
+      const cool = Math.max(0, (K - 4000) / 2500);
+      return [r - 53 * cool, g - 25 * cool, b + 12 * cool].map(v => Math.max(0, Math.min(255, v)));
+    };
+    // screen angle (deg clockwise from the top) to temperature, and back (on the right-hand side, for the keyboard)
+    const kOfAngle = (th) => {
+      const d = Math.abs(((th - 180 + 540) % 360) - 180);          // 0 at six o'clock .. 180 at twelve
+      return 1e6 / (M_WARM + (M_COOL - M_WARM) * d / 180);
+    };
+    const angleOfK = (K) => 180 - ((1e6 / K - M_WARM) / (M_COOL - M_WARM)) * 180;
+    // First use of the two many-stop gradients can stall the GPU. Rasterize
+    // each once, on demand. Only the original CSS transforms animate the wheel.
+    const wheel = stage.querySelector('.hero-wheel');
+    const temp = stage.querySelector('.hero-temp');
+    const falloff = [[0,1],[14,.96],[19,.90],[25,.81],[31,.70],[37,.57],[43,.44],
+      [49,.32],[55,.215],[61,.13],[67,.07],[74,.032],[82,.01],[95,0]];
+    function cacheGradient(layer, property, stops, radial = false) {
+      const canvas = document.createElement('canvas');
+      const mid = 160;
+      canvas.width = canvas.height = 2 * mid;
+      try {
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const gradient = radial
+          ? ctx.createRadialGradient(mid, mid, 0, mid, mid, mid)
+          : ctx.createConicGradient(-Math.PI / 2, mid, mid);
+        for (const [position, colour] of stops) gradient.addColorStop(position, colour);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        layer.style.setProperty(property, 'url(' + canvas.toDataURL() + ')');
+      } catch {
+        // Retain the native gradients if canvas drawing or export is restricted.
+        const start = radial ? 'radial-gradient(closest-side, ' : 'conic-gradient(';
+        const colours = stops.map(([p, colour]) => colour + ' ' + (p * 100) + '%');
+        layer.style.setProperty(property, start + colours.join(', ') + ')');
+      }
+    }
+    function prepareHalo(mode) {
+      if (!wheel.style.getPropertyValue('--m-prof')) {
+        cacheGradient(wheel, '--m-prof', falloff.map(([r, alpha]) =>
+          [r / 100, 'rgba(0,0,0,' + alpha + ')']), true);
+      }
+      if (mode === 'spectrum' && !spin.style.getPropertyValue('--spectrum')) {
+        cacheGradient(spin, '--spectrum', STOP_RGB.map((rgb, i) =>
+          [STOPS[i][0] / 360, 'rgb(' + rgb.join(',') + ')']));
+      }
+      if (mode === 'warm' && !temp.style.getPropertyValue('--temp-conic')) {
+        cacheGradient(temp, '--temp-conic', Array.from({ length: 37 }, (_, i) => {
+          const rgb = kelvinRGB(kOfAngle(i * 10)).map(Math.round);
+          return [i / 36, 'rgb(' + rgb.join(',') + ')'];
+        }));
+      }
+    }
+
+    let on = false;
+    let mode = 'spectrum';          // spectrum | warm | sync
+    let loopTimer = 0, syncTimer = 0, syncIdx = 0, labelTimer = 0;
+    let loopHue = 215;
+    let dragging = false;
+    // what the user picked in each mode (null = nothing yet); kept when switching modes
+    const picks = { spectrum: null, warm: null };
+
+    const setGlow = (c) => root.style.setProperty('--glow', c);
+    const mod360 = (n) => ((n % 360) + 360) % 360;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+    // what the glass shows, and the readout (swatch + label) for it
+    const setLight = (c, label) => {
+      loupe.style.backgroundColor = c;
+      swatches.forEach((s) => { s.style.backgroundColor = c; });
+      labels.forEach((l) => { l.textContent = label; });
+    };
+    const toHex = (rgb) => '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+    // the colour the spectrum shows at (hue, saturation): the conic gradient's own colour, mixed with white
+    const pickRGB = (h, sat) => {
+      const x = mod360(h) / 30, i = Math.floor(x), f = x - i;
+      const a = STOP_RGB[i], b = STOP_RGB[i + 1], w = 1 - sat;
+      return [0, 1, 2].map((c) => (a[c] + (b[c] - a[c]) * f) * (1 - w) + 255 * w);
+    };
+    const tempRGB = (K, p) => {
+      const w = PALE_T * (1 - p), c = kelvinRGB(K);
+      return c.map((v) => v * (1 - w) + 255 * w);
+    };
+
+    // current rotation of the wheel (deg, clockwise), read from the computed matrix
+    const wheelRot = () => {
+      try {
+        const m = new DOMMatrix(getComputedStyle(spin).transform);
+        return Math.atan2(m.b, m.a) * 180 / Math.PI;
+      } catch (e) { return 145; }
+    };
+    // hue sitting at the top of the wheel right now
+    const topHue = () => mod360(-wheelRot());
+
+    // ---- the slider element (for keyboards and screen readers) ----
+    const syncAria = () => {
+      if (mode === 'sync') {
+        track.setAttribute('aria-disabled', 'true');
+        track.setAttribute('tabindex', '-1');
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '359');
+        track.setAttribute('aria-valuenow', '0');
+        track.setAttribute('aria-valuetext', 'Screen sync, no colour to pick');
+        return;
+      }
+      track.removeAttribute('aria-disabled');
+      track.setAttribute('tabindex', '0');
+      const p = picks[mode];
+      if (mode === 'warm') {
+        track.setAttribute('aria-valuemin', String(K_WARM));
+        track.setAttribute('aria-valuemax', String(K_COOL));
+        track.setAttribute('aria-valuenow', String(p ? p.K : K_DEFAULT));
+        track.setAttribute('aria-valuetext', (p ? p.K : K_DEFAULT) + 'K');
+      } else {
+        track.setAttribute('aria-valuemin', '0');
+        track.setAttribute('aria-valuemax', '359');
+        track.setAttribute('aria-valuenow', String(p ? Math.round(p.hue) % 360 : Math.round(loopHue) % 360));
+        track.setAttribute('aria-valuetext', p ? 'Hue ' + (Math.round(p.hue) % 360) + '°, ' + Math.round((1 - PALE + PALE * p.pos) * 100) + '% saturation' : 'Colour loop');
+      }
+    };
+
+    const stopTimers = () => {
+      clearInterval(loopTimer); loopTimer = 0;
+      clearInterval(syncTimer); syncTimer = 0;
+    };
+
+    // Spectrum before a pick: the glass takes the hue sitting at the top of the turning wheel, so the glass, the
+    // wordmark and --glow drift together with the halo. (Reduced motion: the wheel stays still and the colour
+    // steps by 30 degrees every few seconds.)
+    const loopTick = (advance) => {
+      if (reduce.matches) { if (advance) loopHue = mod360(loopHue + 30); } else loopHue = topHue();
+      const c = toHex(pickRGB(loopHue, 1));
+      setLight(c, 'Colour loop'); setGlow(c);
+      syncAria();
+    };
+
+    const syncStep = () => {
+      const c = SYNC[syncIdx % SYNC.length];
+      syncIdx += 1;
+      setLight(c, 'Screen sync'); setGlow(c);
+    };
+
+    const refreshChips = () => {
+      chips.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+    };
+
+    const showLabel = (v) => {
+      clearTimeout(labelTimer); labelTimer = 0;
+      hero.classList.toggle('is-label', v);
+    };
+    // the pill stays ~1s after the last touch, then fades
+    const hideLabelSoon = () => {
+      clearTimeout(labelTimer);
+      labelTimer = setTimeout(() => { labelTimer = 0; hero.classList.remove('is-label'); }, 1000);
+    };
+
+    const applyPick = (p) => {
+      curTh = tgTh = p.th; curR = tgR = p.r; placed = true;
+      paintPick(p, true);
+      syncAria();
+    };
+
+    const enterMode = () => {
+      stopSlide();
+      stopTimers();
+      const p = picks[mode];
+      hero.classList.toggle('is-pick', !!p);
+      if (!on) return;
+      prepareHalo(mode);
+      if (mode === 'spectrum') {
+        if (p) applyPick(p);
+        else {
+          loopHue = topHue();
+          loopTick(false);
+          loopTimer = setInterval(() => loopTick(true), reduce.matches ? 4000 : 200);
+        }
+      } else if (mode === 'warm') {
+        if (p) applyPick(p);
+        else {
+          const c = toHex(kelvinRGB(K_DEFAULT));
+          setLight(c, K_DEFAULT + 'K'); setGlow(c);
+          syncAria();
+        }
+      } else {
+        syncIdx = 0; syncStep(); syncAria();
+        syncTimer = setInterval(syncStep, SYNC_HOLD);
+      }
+    };
+
+    const setMode = (m) => {
+      dragging = false;
+      hero.classList.remove('is-dragging');
+      mode = m;
+      hero.dataset.mode = m;
+      showLabel(false);
+      placed = false;
+      refreshChips();
+      enterMode();
+      syncAria();
+    };
+
+    // The switch and the bulb share one state, including keyboard activation.
+    const setOn = (v) => {
+      on = v;
+      hero.classList.toggle('is-on', on);
+      root.dataset.lit = on ? 'on' : 'off';
+      bulb.setAttribute('aria-pressed', String(on));
+      bulb.setAttribute('aria-label', on ? 'Switch the light off' : 'Switch the light on');
+      toggle.setAttribute('aria-checked', String(on));
+      chips.forEach((b) => { b.disabled = !on; });
+      if (on) {
+        enterMode();
+      } else {
+        stopSlide();
+        stopTimers();
+        dragging = false;
+        hero.classList.remove('is-dragging');
+        showLabel(false);
+        setGlow(OFF_GLOW);
+      }
+    };
+
+    const flip = () => setOn(!on);
+    bulb.addEventListener('click', flip);
+    toggle.addEventListener('click', flip);
+    chips.forEach((b) => b.addEventListener('click', () => { if (b.dataset.mode !== mode) setMode(b.dataset.mode); }));
+
+    // ---- geometry (all in fractions of half the stage) ----
+    let half = 320, labelBound = 316, lensPx = 52, pillW = 60, pillH = 24;
+    const measure = () => {
+      const hr = hero.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+      half = sr.width / 2;
+      lensPx = Math.min(half * .17, 52);
+      const stacked = window.matchMedia('(max-width: 1023.98px)').matches;
+      // In the stacked layout the entire row is free, even on short phones.
+      labelBound = stacked ? document.documentElement.clientWidth / 2 - 8 : half - 10;
+      if (pill.textContent) { pillW = pill.offsetWidth; pillH = pill.offsetHeight; }
+      const length = sr.top + sr.height * .23 - (stacked ? sr.top : hr.top);
+      lensEl.style.setProperty('--lens', lensPx + 'px');
+      cord.style.setProperty('--cord-h', Math.max(0, length) + 'px');
+    };
+
+    // ---- the loupe: eased toward its target every frame ----
+    let placed = false, raf = 0, previousTime = 0, rotation = 0;
+    let curTh = 0, curR = 0.5, tgTh = 0, tgR = 0.5;
+    const render = () => {
+      const a = curTh * Math.PI / 180, r = curR * half;
+      const sx = Math.sin(a), sy = -Math.cos(a);
+      lensEl.style.transform = 'translate3d(' + (sx * r).toFixed(2) + 'px,' + (sy * r).toFixed(2) + 'px,0)';
+      // Follow the tangent so the label stays beside the loupe and clear of both columns.
+      // Leave room for the label's corners when a short screen limits its vertical travel.
+      const gap = Math.max(28, lensPx / 2 + 10);
+      const ux = -sy, uy = sx;
+      const offset = gap + (Math.abs(ux) * pillW + Math.abs(uy) * pillH) / 2;
+      const x = sx * r, y = sy * r;
+      const dx = clamp(x + ux * offset, -labelBound + pillW / 2, labelBound - pillW / 2) - x;
+      const dy = clamp(y + uy * offset, -half + pillH / 2 + 4, half - pillH / 2 - 4) - y;
+      pill.style.setProperty('--dx', dx.toFixed(1) + 'px');
+      pill.style.setProperty('--dy', dy.toFixed(1) + 'px');
+    };
+    // Follow the shortest arc. Limit large changes per frame when a pointer
+    // crosses the centre, where its polar angle can reverse instantaneously.
+    const stopSlide = () => {
+      cancelAnimationFrame(raf);
+      raf = previousTime = 0;
+      hero.classList.remove('is-sliding');
+    };
+    const step = (time) => {
+      const dt = previousTime ? clamp(time - previousTime, 1, 64) : 16;
+      previousTime = time;
+      const delta = mod360(tgTh - curTh + 180) - 180;
+      const k = 1 - Math.exp(-dt / 30);
+      const limit = Math.min(24, dt * .76);
+      const turn = clamp(delta * k, -limit, limit);
+      curTh = mod360(curTh + turn);
+      curR += (tgR - curR) * k;
+      const done = Math.abs(delta - turn) < .15 && Math.abs(tgR - curR) * half < .15;
+      if (done) {
+        curTh = tgTh; curR = tgR;
+        stopSlide();
+        if (!dragging) hideLabelSoon();
+      } else {
+        raf = requestAnimationFrame(step);
+      }
+      // The glass, readout and loupe all sample the same intermediate colour.
+      paintPick(done ? picks[mode] : sample(curTh, curR));
+    };
+
+    const sample = (th, rt) => {
+      const pos = clamp((rt - S0) / (S1 - S0), 0, 1);
+      let p;
+      if (mode === 'warm') {
+        const K = Math.round(kOfAngle(th) / 50) * 50;
+        const css = toHex(tempRGB(K, pos));
+        p = { th, r: rt, pos, K, css, label: K + 'K' };
+      } else {
+        const sat = 1 - PALE + PALE * pos;
+        const hue = mod360(th - rotation);
+        const rgb = pickRGB(hue, sat);
+        p = { th, r: rt, pos, hue, css: toHex(rgb), label: toHex(rgb).toUpperCase() };
+      }
+      return p;
+    };
+    const paintPick = (p, measureLabel = false) => {
+      setLight(p.css, p.label); setGlow(p.css);
+      pill.textContent = p.label;
+      if (measureLabel) { pillW = pill.offsetWidth; pillH = pill.offsetHeight; }
+      render();
+    };
+    const commit = (th, rt) => {
+      if (!placed) {
+        stopTimers();
+        hero.classList.add('is-pick');
+        if (mode === 'spectrum') rotation = wheelRot();
+      }
+      const p = picks[mode] = sample(th, rt);
+      tgTh = th; tgR = rt;
+      if (!placed || reduce.matches) {
+        stopSlide();
+        applyPick(p);
+        return;
+      }
+      syncAria();
+      if (!raf) {
+        hero.classList.add('is-sliding');
+        raf = requestAnimationFrame(step);
+      }
+    };
+
+    // pick from the pointer: its angle gives the hue (or temperature), its distance the purity
+    const pick = (e) => {
+      const r = stage.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      // Ignore tiny movements at the undefined centre. Outside it the loupe
+      // follows the drag even over the glass, always clearing the fixture.
+      if (d < r.width * .055) return;
+      const th = mod360(Math.atan2(dx, -dy) * 180 / Math.PI);   // screen angle, clockwise from top
+      commit(th, clamp(d / (r.width / 2), S0, S1));
+      showLabel(true);
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || !on || mode === 'sync' || e.button > 0 || e.target.closest('.hero-bulb')) return;
+      dragging = true;
+      hero.classList.add('is-dragging');
+      try { stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      pick(e);
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!dragging || !e.isPrimary) return;
+      pick(e);
+    });
+    const endDrag = (e) => {
+      if (!dragging || !e.isPrimary) return;
+      dragging = false; hero.classList.remove('is-dragging');
+      if (!raf) hideLabelSoon();
+    };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('lostpointercapture', endDrag);
+
+    // keyboard. Spectrum: Left/Right turn the hue by 10 degrees. Warm: Left/Right step the temperature by 100K.
+    // Up/Down move the pick out/in across the band.
+    track.addEventListener('keydown', (e) => {
+      if (!on || mode === 'sync') return;
+      const dh = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const dp = e.key === 'ArrowUp' ? 0.1 : e.key === 'ArrowDown' ? -0.1 : 0;
+      if (!dh && !dp) return;
+      e.preventDefault();
+      measure();
+      const cur = picks[mode];
+      let th, p;
+      if (mode === 'warm') {
+        const K = clamp((cur ? cur.K : K_DEFAULT) + dh * 100, K_WARM, K_COOL);
+        th = mod360(angleOfK(K));
+        p = clamp((cur ? cur.pos : 0.85) + dp, 0, 1);
+      } else {
+        const h = (cur ? cur.hue : topHue()) + dh * 10;
+        th = mod360(h + wheelRot());
+        p = clamp((cur ? cur.pos : 0.6) + dp, 0, 1);
+      }
+      commit(th, S0 + p * (S1 - S0));
+      showLabel(true);
+      if (!raf) hideLabelSoon();
+    });
+
+    // ResizeObserver supplies the initial size after layout, before the first paint.
+    const onResize = () => { measure(); if (placed) render(); };
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(onResize);
+      ro.observe(stage);
+      ro.observe(hero);
+      ro.observe(pill);
+    } else {
+      window.addEventListener('load', onResize);
+      window.addEventListener('resize', onResize);
+    }
+
+    reduce.addEventListener && reduce.addEventListener('change', () => {
+      if (!on) return;
+      if (!dragging) showLabel(false);
+      enterMode();
+    });
+
+    root.dataset.lit = 'off';
+    hero.dataset.mode = mode;
+    chips.forEach((b) => { b.disabled = true; });
+    setGlow(OFF_GLOW);
+    setLight(toHex(pickRGB(215, 1)), 'Colour loop');
+    syncAria();
+    if (preview.get('light') === 'on') setOn(true);
+  }
+}
+
+}
+</script>
+<script>
+{
+const html = document.documentElement;
+/* back to top */
+const up = document.querySelector("a.up");
+if (up) up.addEventListener("click", e => {
+  e.preventDefault();
+  const rm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: rm ? "auto" : "smooth" });
+  const t = document.querySelector("nav .br");
+  if (t) t.focus({ preventScroll: true });
+  try { if (location.hash) history.replaceState(null, "", location.pathname + location.search); } catch (err) { /* sandboxed frame */ }
+});
+/* scroll reveal: hidden only while html.js-reveal is set; each element is shown once */
+try {
+  const els = [...document.querySelectorAll(".rv")];
+  if (!html.classList.contains("js-reveal")) { /* reduced motion or no IntersectionObserver: everything stays visible */ }
+  else if (!els.length) html.classList.remove("js-reveal");
+  else {
+    clearTimeout(window.__rvT);
+    let seen = false;
+    const io = new IntersectionObserver(es => {
+      seen = true;
+      es.filter(e => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top || a.boundingClientRect.left - b.boundingClientRect.left)
+        .forEach((e, i) => {
+          e.target.style.setProperty("--d", Math.min(i, 7) * 80 + "ms");
+          e.target.classList.add("in");
+          io.unobserve(e.target);
+        });
+      /* already scrolled past (deep link below it): show without animating */
+      es.forEach(e => {
+        if (!e.isIntersecting && e.boundingClientRect.bottom <= 0) { e.target.classList.add("in", "sk"); io.unobserve(e.target); }
+      });
+    }, { threshold: .1, rootMargin: "0px 0px -6% 0px" });
+    els.forEach(el => io.observe(el));
+    setTimeout(() => { if (!seen) html.classList.remove("js-reveal"); }, 2500);
+  }
+} catch (err) { html.classList.remove("js-reveal"); }
+}
+</script>
+</body>
+</html>
