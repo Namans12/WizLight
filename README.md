@@ -1,7 +1,7 @@
 # WizLight
 
-[![CI](https://github.com/Namans12/wiz2/actions/workflows/ci.yml/badge.svg)](https://github.com/Namans12/wiz2/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/Namans12/wiz2)](LICENSE)
+[![CI](https://github.com/Namans12/WizLight/actions/workflows/ci.yml/badge.svg)](https://github.com/Namans12/WizLight/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/github/license/Namans12/WizLight)](LICENSE)
 
 Local-network controller for Philips WiZ bulbs, for Windows desktop and Android (including an Android TV launcher entry). It focuses on local control, low-latency screen sync, clap detection, bulb calibration, and a clean GUI for daily use. Unsigned macOS builds are published too, but macOS is not yet a tested target.
 
@@ -9,7 +9,7 @@ WiZ bulbs are controlled locally over UDP. Your bulbs and controlling device mus
 
 ## Download
 
-Get the latest build from the [Releases page](https://github.com/Namans12/wiz2/releases/latest). Verify files against `SHA256SUMS.txt` there.
+Get the latest build from the [Releases page](https://github.com/Namans12/WizLight/releases/latest). Verify files against `SHA256SUMS.txt` there.
 
 | Platform | File |
 | --- | --- |

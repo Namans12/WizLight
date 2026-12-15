@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = "Namans12/wiz2"
+REPO = "Namans12/WizLight"
 MANIFEST = ROOT / "site" / "release.json"
 
 
