@@ -38,7 +38,7 @@ Play `WizLight-SDR.mp4` full-screen with player controls hidden. The second file
 
 ## Mac preview from GitHub Actions
 
-1. Sign in to GitHub and open the latest successful [Qt Mac preview run](https://github.com/Namans12/wiz2/actions?query=branch%3Acodex%2Fqt-mac-preview). Download `WizLight-Qt-macOS-arm64` for Apple Silicon.
+1. Sign in to GitHub and open the latest successful [Qt Mac preview run](https://github.com/Namans12/WizLight/actions?query=branch%3Acodex%2Fqt-mac-preview). Download `WizLight-Qt-macOS-arm64` for Apple Silicon.
 2. Extract the ZIP. In Terminal type `cd `, drag the extracted folder into Terminal and press Return. Run `shasum -a 256 -c WizLight-Qt-*.dmg.sha256`. Expect OK. Stop if the checksum fails.
 3. Open the DMG, drag WizLight-Qt into Applications and eject the image. This is an ad hoc signed preview without Apple notarization. If blocked, review the app-specific prompt in Privacy & Security. Keep system-wide protections enabled.
 4. Quit other copies. For separate settings, run `open /Applications/WizLight-Qt.app --args --test-profile` from Terminal. Check the title says Qt test profile. Allow local network access and screen recording for sync. Quit and repeat the command after permission changes. The microphone is only needed for clap tests.

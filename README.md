@@ -7,7 +7,7 @@
 <p align="center">Match WiZ lights to your screen, set a room colour or switch the lights with a clap.</p>
 
 <p align="center">
-  <a href="https://github.com/Namans12/wiz2/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Namans12/wiz2/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Namans12/WizLight/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Namans12/WizLight/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-7258ce"></a>
 </p>
 
@@ -21,7 +21,7 @@ WizLight samples the colours on your display and sends them directly to WiZ bulb
 
 ## Downloads
 
-Find public builds and checksums on [GitHub Releases](https://github.com/Namans12/wiz2/releases). For a test build, sign in to GitHub, open a successful [Release workflow run](https://github.com/Namans12/wiz2/actions/workflows/release.yml) and extract the relevant artifact ZIP. The test artifacts expire after 14 days.
+Find public builds and checksums on [GitHub Releases](https://github.com/Namans12/WizLight/releases). For a test build, sign in to GitHub, open a successful [Release workflow run](https://github.com/Namans12/WizLight/actions/workflows/release.yml) and extract the relevant artifact ZIP. The test artifacts expire after 14 days.
 
 | Device | Package | Getting started |
 | --- | --- | --- |
