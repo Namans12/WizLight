@@ -221,7 +221,7 @@ class LiveSettingsTest {
 
     @Test fun playerReplyNeverAsksForARestartOrClaimsScreenOnlyKeys() {
         val reply = LiveSettings.reportForPlayer(mapOf(
-            "smoothing" to 0.4, "hdrCapture" to true, "sampleSize" to 80, "ignoreLetterbox" to false,
+            "mode" to "zones", "smoothing" to 0.4, "hdrCapture" to true, "sampleSize" to 80, "ignoreLetterbox" to false,
         ))
         assertEquals(listOf("smoothing"), reply["applied"])
         assertEquals(emptyList<String>(), reply["restartRequired"])

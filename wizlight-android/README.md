@@ -1,11 +1,11 @@
 # WizLight Android Screen Sync
 
-Android companion app for syncing tablet/phone screen colors directly to WiZ bulbs over the local network. It does not require the Windows app for normal direct-to-bulb sync.
+One APK runs on Android phones, tablets and Android TV. The app sends screen colors directly to your WiZ lights over the local network. You can leave your computer off.
 
 ## Features
 
 - Local WiZ discovery over UDP broadcast.
-- Manual add-by-IP fallback.
+- Manual IP entry checks for a WiZ identity reply before saving the address.
 - Saved bulbs and sync settings through `shared_preferences`.
 - Native Android MediaProjection capture through `ScreenCaptureService`.
 - Foreground service while capture is active.
@@ -109,7 +109,9 @@ Screen capture starts but lights do not react:
 
 - Confirm bulbs are configured in the app.
 - Confirm the bulbs respond in the WiZ app.
-- Some DRM-heavy apps can return black frames through MediaProjection.
+- During screen capture, blank frames and small overlays suspend color output. Two usable images resume it. Static frames stop replaying after 900 ms. A real black scene can also hold the last color.
+- After testing a local USB movie in a TV player, return to WizLight while sync is running. Diagnostics retain the longest gap between frames, longest output hold and skipped blank frames. See the [Sony comparison](../docs/gui-review.md#sony-usb-playback).
+- WizLight's USB player uses PixelCopy on a worker. Six consecutive copy failures switch it to compatibility sampling with TextureView. The USB player retains its own black-scene and brightness behavior.
 
 Build fails on Windows:
 

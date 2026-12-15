@@ -146,7 +146,7 @@ def test_load_old_config_applies_new_screen_sync_defaults(tmp_path):
 
     assert config.screen_sync.mode == "single"
     assert config.screen_sync.ignore_letterbox is True
-    assert config.screen_sync.color_boost == 1.18
+    assert config.screen_sync.color_boost == 1.14
     assert config.screen_sync.color_algorithm == "auto"
     assert config.screen_sync.bulb_layout == {}
     assert config.screen_sync.mixing_model == "heuristic"
@@ -207,3 +207,31 @@ def test_discover_swapped_bulbs_preserves_exclusion_and_zones(tmp_path):
     reloaded = Config.load(config._config_path)
     assert [(b.name, b.ip) for b in reloaded.screen_sync_bulbs()] == [("Left", "192.0.2.2")]
     assert reloaded.screen_sync.bulb_layout == {"192.0.2.1": "right", "192.0.2.2": "left"}
+
+
+def test_legacy_single_auto_preserves_actual_output_and_allows_new_edits(tmp_path):
+    from src.features.screen_sync_v2 import build_optimized_capture_config
+
+    path = tmp_path / "old.json"
+    old = json.dumps({"screen_sync": {"smoothing": .45, "color_boost": 1.35, "max_fps": 12,
+                                       "min_fps": 8, "sample_size": 56, "min_color_delta": 8}})
+    path.write_text(old)
+    config = Config.load(path)
+    assert path.read_text() == old
+    before = build_optimized_capture_config(config.screen_sync, ())
+    assert (before.smoothing, before.color_boost, before.max_fps, before.min_fps,
+            before.sample_size, before.min_color_delta) == (.18, 1.14, 26, 14, 60, 6)
+    settings = config.screen_sync
+    settings.smoothing, settings.color_boost = .45, 1.35
+    settings.max_fps, settings.min_fps = 12, 8
+    config.save()
+    after = build_optimized_capture_config(Config.load(path).screen_sync, ())
+    assert (after.smoothing, after.color_boost, after.max_fps, after.min_fps) == (.45, 1.35, 12, 8)
+
+
+def test_legacy_zones_keep_saved_values(tmp_path):
+    path = tmp_path / "zones.json"
+    path.write_text(json.dumps({"screen_sync": {"mode": "zones", "color_boost": 1.3,
+                                                "smoothing": .45, "max_fps": 15, "min_fps": 9}}))
+    cfg = Config.load(path).screen_sync
+    assert (cfg.color_boost, cfg.smoothing, cfg.max_fps, cfg.min_fps) == (1.3, .45, 15, 9)

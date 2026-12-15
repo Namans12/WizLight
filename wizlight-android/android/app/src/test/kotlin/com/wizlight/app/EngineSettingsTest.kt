@@ -412,4 +412,40 @@ class EngineSettingsTest {
         )
         assertEquals(dartKeys, extras)
     }
+
+    @Test fun projectionHoldsOutputAcrossOverlayAndPulsesThenSnapsToNewMovie() {
+        val rig = Rig { bulbTargets = twoLamps }
+        val guard = CaptureGuard()
+        fun project(grid: IntArray) {
+            val held = guard.heldSince != null
+            if (guard.accept(grid, n, rig.now)) rig.frame(mapOf("all" to grid), n)
+            else if (!held) rig.engine.suspendOutput()
+            rig.now += 125
+        }
+        project(solid(255, 0, 0))
+        assertEquals(1, rig.batches.size)
+        val overlay = solid(0, 0, 0).apply { for (i in 0 until n) this[i] = argb(40, 159, 250) }
+        repeat(40) {
+            project(overlay)
+            project(solid(40, 159, 250))
+            project(solid(0, 0, 0))
+        }
+        assertEquals(1, rig.batches.size)
+        repeat(2) { project(solid(0, 255, 0)) }
+        val fresh = Rig { bulbTargets = twoLamps }
+        assertEquals(fresh.singleColourOutput(single(0, 255, 0)), rig.batches.last())
+        assertEquals(2, rig.batches.size)
+    }
+
+    @Test fun pqCaptureReportsTheActualPostConversionPath() {
+        val engine = ColorSyncEngine()
+        engine.sourceColorSpace = "rec2020"
+        engine.hdrToneMapping = true
+        engine.capturedPixelsAreSrgb = true
+        assertEquals("srgb", engine.statusExtras()["sourceColorSpace"])
+        assertEquals(false, engine.statusExtras()["hdrToneMapping"])
+        engine.capturedPixelsAreSrgb = false
+        assertEquals("rec2020", engine.statusExtras()["sourceColorSpace"])
+        assertEquals(true, engine.statusExtras()["hdrToneMapping"])
+    }
 }

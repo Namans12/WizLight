@@ -14,11 +14,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.core.color_science import lerp_oklab8, oklab_distance8  # noqa: E402
-from src.features.screen_sync_v2 import OptimizedCaptureConfig, OptimizedScreenSync  # noqa: E402
+from src.core.config import ScreenSyncConfig  # noqa: E402
+from src.features.screen_sync_v2 import build_optimized_capture_config, OptimizedScreenSync  # noqa: E402
 
 
 def _engine(**settings) -> OptimizedScreenSync:
-    return OptimizedScreenSync(lambda _: None, OptimizedCaptureConfig(use_gpu=False, **settings))
+    config = ScreenSyncConfig(use_gpu=False, **settings)
+    return OptimizedScreenSync(lambda _: None, build_optimized_capture_config(config, ()))
 
 
 def _frame_color(frame: np.ndarray, **settings) -> tuple[tuple[int, int, int], int]:
@@ -32,11 +34,11 @@ def measure() -> dict[str, object]:
     dark = np.full((96, 96, 3), (40, 28, 16), dtype=np.uint8)
     vivid_low, _ = _frame_color(vivid, color_boost=1.0)
     vivid_high, _ = _frame_color(vivid, color_boost=1.7)
-    _, dark_low = _frame_color(dark, min_brightness=0)
+    _, dark_low = _frame_color(dark, min_brightness=10)
     _, dark_high = _frame_color(dark, min_brightness=60)
     fps = []
     for cap in (12, 28):
-        engine = _engine(min_fps=4, max_fps=cap, adaptive_fps=True)
+        engine = _engine(max_fps=cap, adaptive_fps=True)
         engine._update_adaptive_fps(0.05)
         fps.append(engine.current_fps)
     outputs = []
@@ -47,7 +49,7 @@ def measure() -> dict[str, object]:
     smooth_delta = oklab_distance8(outputs[0], outputs[1])
     punch_delta = oklab_distance8(vivid_low, vivid_high)
     checks = {
-        "responsiveness": {"lowFps": fps[0], "highFps": fps[1], "metricDelta": fps[1] - fps[0], "passes": fps[1] > fps[0]},
+        "responsiveness": {"lowFps": fps[0], "highFps": fps[1], "metricDelta": fps[1] - fps[0], "passes": fps == [12, 28]},
         "smoothness": {"fastOutput": outputs[0], "slowOutput": outputs[1], "metricDelta": smooth_delta, "passes": smooth_delta > 0.01},
         "colorPunch": {"lowBoostOutput": vivid_low, "highBoostOutput": vivid_high, "metricDelta": punch_delta, "passes": punch_delta > 0.001},
         "darkSceneFloor": {"lowDimming": dark_low, "highDimming": dark_high, "metricDelta": dark_high - dark_low, "passes": dark_high > dark_low},

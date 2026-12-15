@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>WizLight · Device checks</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10111b;color:#f5f5fd;font:16px/1.55 system-ui,sans-serif}main{max-width:1020px;margin:auto;padding:36px 22px}h1{font-size:clamp(27px,4vw,40px);letter-spacing:-1px;margin:6px 0}h2{font-size:21px;margin:24px 0 8px}p{margin:6px 0;color:#bcc3db}.eyebrow{font-weight:700;color:#8fe3cd;letter-spacing:2px;font-size:12px}header,nav,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}button,select,input,textarea{font:inherit;border:1px solid #474e6b;border-radius:10px;padding:9px 12px;color:inherit;background:#252a40;min-width:0}button,select{cursor:pointer}button[aria-pressed=true],#save{background:#c3b7ff;color:#171631;font-weight:650}nav{margin:22px 0 12px}button:hover{border-color:#eee}input{flex:1}article,details{background:#1a1d2e;padding:18px 20px;border-radius:15px;margin:10px 0;border:1px solid #303551}article{display:grid;grid-template-columns:1fr 225px;gap:20px}article[data-v=Pass]{border-color:#438a80}article[data-v=Fail]{border-color:#ef828e}article b{font-size:17px}article p{font-size:15px}summary{cursor:pointer;color:#c3b7ff;font-weight:650}textarea,select{width:100%;font-size:14px}textarea{resize:vertical;margin-top:6px;display:block;background:#111421}small{color:#b9c1df}progress{width:100%;accent-color:#7fe1c6;height:9px}strong{color:#8fe3cd}a{color:#c3b7ff}#status{font-size:13px;overflow-wrap:anywhere}code{overflow-wrap:anywhere;color:#e5dcff}@media(max-width:670px){article{grid-template-columns:1fr;gap:8px}main{padding:22px 12px}nav button{flex:auto}input{width:100%;flex-basis:100%}}
+</style>
+<main>
+<header><div><div class="eyebrow">WIZLIGHT &nbsp; / &nbsp; PREVIEW</div><h1>Device checks</h1></div><button id="save">Export results</button></header>
+<p>Use one sender at a time. Stop sync on other devices and quit tray copies. Enable local communication in the WiZ app. Start with one lamp on the same Wi-Fi network.</p>
+<details open><summary>48-second video reference</summary>
+<p><strong>0–12 s</strong> &nbsp; Red → green → blue → muted orange, three seconds each.</p>
+<p><strong>12–20 s</strong> &nbsp; Red left, blue right. Sides swap at 16 s.</p>
+<p><strong>20–32 s</strong> &nbsp; Amber fades to its darkest at 24 s. Green with black bars begins at 28 s.</p>
+<p><strong>32–40 s</strong> &nbsp; Black, then a small blue bar at 34 s. Screen capture should hold until real blue fills the picture at 37 s.</p>
+<p><strong>40–48 s</strong> &nbsp; A moving boundary tests smoothing. Use SDR first. PQ checks format handling only.</p>
+</details>
+<nav aria-label="Device"></nav>
+<div class="line"><input id="model" aria-label="Device information" placeholder="Model, OS, display, light model and version"><span id="score"></span></div>
+<progress></progress>
+<p id="status"></p><div id="list"></div>
+<p>Export before moving the file or changing browsers. Keep the JSON and attach it with redacted diagnostics. No data is sent automatically.</p>
+</main>
+<script>
+const desktop = [
+["Start with a clean profile","Open the Qt test profile. First launch should show Light setup. Try an unused address on your LAN, then verify a real bulb. Find lights again. Confirm one copy of that bulb, a verified status and Continue."],
+["Lamp selection and power","Add two lights if available. Toggle one and check only that lamp changes. Untick it. In Light controls compare Selected lights with All verified lights. Test On, Toggle and Off. Restore Selected lights."],
+["Manual color and white","Drag brightness to 30% and 80%, then white temperature to 2700 K and 6500 K. Check for live changes during the drag, a responsive UI and the correct final setting. Try every color tile and Choose color. Confirm the chosen lamp follows."],
+["Ten presets","Choose each and press Apply preset. Warm, Cool and Daylight change whites. Sunset, Party and Movie change color. Night is dim red, Reading and Focus are brighter whites, Relax is warm."],
+["Compare standard and Qt","Match the same light, monitor, whole screen, Auto motion, heuristic mixing, Auto gamut, Follow video, 26 FPS, 18% smoothing and 1.14× boost. Play SDR full-screen on each separately. Record hue order, visible delay and unexpected flashes."],
+["Measure lag","Film the screen and reflected light together at 60 or 120 FPS. Count frames from a cut to the first lamp change. Multiply by 1000 and divide by camera FPS. Compare ten cuts per UI. Record both typical and worst delay."],
+["Regions and exclusion","Assign different lights Left and Right. Choose Regions. Watch 12–20 s. At 16 s they should swap. During sync turn off one from Light setup. It must stay excluded while the other continues. Re-enable it, then return to Whole screen."],
+["Frame rate and live edits","Disable Adaptive frame rate. Try 12 then 28 FPS. Allow the short restart after each edit. Check Diagnostics target matches. Enable Adaptive. Compare static and moving scenes. Drag quickly and stop sync before the delay expires. It must stay stopped."],
+["Smoothing and motion","Start sync. Compare 10% and 55% at 40–48 s. Test Auto, Cinema and Action, then More sync settings → Predictive smoothing off/on. Watch gradual changes. The frame counter in Diagnostics should continue without resetting during these edits. Hard cuts can bypass smoothing."],
+["Boost and brightness","Compare 1.0× and 1.7× at 9–12 s. In Follow video compare the floor at 10 and 60 during 20–28 s. Switch to Fixed and compare 30% and 80%. The floor should disable. Restore Follow."],
+["Gamut and mixing","Compare Auto, sRGB, Display P3 and Rec.2020 on the same clip. Restore Auto. Choose Physical and test orange trim off/on at 9–12 s. Restore Heuristic. Orange trim should disable. Rec.2020 alone never activates HDR capture."],
+["Bars, holds and recovery","Compare Ignore black bars on/off at 28–32 s. Hide player controls. Check no flash at 34 s. The previous color may remain. Watch for blue at 37 s and recovery at 40 s."],
+["Low-latency link and export","Enable the link under More sync settings. Open Diagnostics while syncing. Check targets, output, UDP writes, errors, confirmation and signal. Export JSON. Disable the link and compare. Queued updates and socket writes can differ."],
+["Display changes and tray","Use Diagnostics → Manage displays. Select a second display if present. Minimize to tray. Restore, then try tray sync, display, clap, manual brightness, white, presets and toggle. Stop sync for manual actions. Quit from the tray and check no output continues."],
+["Clap detection","Use the default mic. Test denial if offered and check for a clear error. Allow it. Start listening. Try double clap, then stop listening and turn off Require two claps. Test single clap, threshold, cooldown and the double-clap window. A detected clap during sync stops capture before toggling. Stop listening."],
+["Offline lamp and return","Power one lamp down for 45 seconds. Wait for status. Power it back on. Allow up to a minute for checks and rediscovery. Verify the correct zone returns. With all lamps offline, press Stop while waiting. Restoring power must not restart sync. Check Review offline → Cancel preserves lamps."],
+["Remember changes","Quit and reopen the same profile. Check saved monitor, regions, smoothing, boost, FPS and clap settings. Microphone and screen capture must stay off until started."]
+]
+const android=[
+["Fresh setup","Install WizLight Preview. Try a wrong IP on your LAN, then the real bulb and Find lights. The wrong address must fail. Select one lamp. Turn it off, reselect and verify which light responds."],
+["Capture permission","Decline sharing once. Start should remain usable. Allow sharing and choose the whole screen if offered. Play SDR full-screen in an ordinary local player with controls hidden. Confirm the color order and the 32–37 s hold."],
+["Regions","With two lights, choose Regions and assign Left / Right. Check the 16 s swap. Exclude one during playback and check the other continues. Return to Single."],
+["Speed, smoothing and boost","Compare 12 and 28 max FPS. Try smoothing 0.10 and 0.55 at 40–48 s, boost 1.0 and 1.7 at 9–12 s, then Cinema, Action and Auto. Check target FPS and effective boost in Diagnostics. Restore defaults."],
+["Brightness and bars","Toggle Follow scene brightness. Compare floor 10 and 60 at 24 s with Follow on. The floor should disable with Follow off. Check Ignore letterbox bars at 28–32 s."],
+["Source and tone curve","On SDR compare Auto, Standard, Display P3 and Rec.2020. Compare manual tone mapping off/on on a manual source. Restore Auto. The manual curve should disable."],
+["HDR-aware capture","Enable HDR-aware capture, restart sharing and play PQ. Record Android version, buffer, active flag and fallback reason. Only confirmed FP16 PQ counts as active. SDR fallback is valid if explained. When converted, manual mapping must be inactive. Restore SDR."],
+["Stop and resume","Switch apps, return, stop via notification or the TV Stop action. Verify output stops. Restart with SDR, change a setting and reopen to check persistence."]
+]
+const common=[
+["Protected menus and video","Start from a green lamp. Test Netflix and Hotstar menus separately from playback. Note any sky-blue change, holds, errors or increasing updates. Return to SDR. Record failures even if the menu itself is visible. Share no protected footage."],
+["Long run and stop","Play ordinary video for 20 minutes. Interrupt Wi-Fi briefly. Restore and record whether sync resumes. Stop and start ten times. Watch for stuck lights, repeated prompts, UI lag or output after Stop. Export diagnostics or photograph counters before ending."]
+]
+const devices={
+"Windows":[...desktop,["Windows capture","Compare Fast GPU capture on and off. Record DXCam or MSS in Diagnostics. Try switching displays and returning. Check the window at your normal scaling."],...common],
+"Phone":[...android,["Rotation","Rotate during ordinary playback. Switch apps and return. Check for a frozen image, unexpected permission prompt or missing controls."],...common],
+"Android TV":[["Remote focus","Cold launch. Navigate setup and every row with the D-pad. Hold Down two seconds, reverse immediately five times. Reach both lamp checkboxes and power icons. Enter a menu, press Back and move again. Change sliders with Left/Right and leave with Up/Down. Note the exact stuck path."],
+["Sony USB first","Start Screen Sync. Play SDR from USB in Sony’s built-in player for 48 s, controls hidden. Return before stopping. Photograph Diagnostics. Repeat in a fresh session for PQ and an original affected file. Record frame age, skipped blanks, longest hold, longest gap, output and send errors."],
+["WizLight USB comparison","Stop sharing. Choose USB video in WizLight. Play those same files. Try pause, seek, held seek, background and Back. Check responsiveness. Record PixelCopy or TextureView where available. Regions, HDR-aware capture and bar cropping are screen-only. USB may dim during real black."],...android,...common],
+"macOS":[["Permissions and displays","Follow the Mac instructions in device-preflight.md. Test Screen Recording refusal then grant it and relaunch. Compare built-in and external monitor with Auto vs sRGB. Try sleep/wake, menu-bar restore and mic access. Record the Mac model and Apple chip."],...desktop,...common]
+}
+for (const platform of ["Windows","macOS"]) devices[platform].push(["Slider rendering and input","Check each slider at minimum, midpoint and maximum at your normal scaling. The full circle should be visible. Switch between Fixed and Follow video to enable their respective controls. Switch away from WizLight and back while dragging or changing colors. Verify that focus returns and controls respond."])
+const el=id=>document.getElementById(id), key='wizlight.qt.checks.1'
+let result={},current='Windows',persistent=true
+try{result=JSON.parse(localStorage.getItem(key)||'{}')}catch{persistent=false}
+function progress(){
+ const rows=devices[current], entries=rows.map((r,i)=>result[current][i]?.outcome)
+ const count=v=>entries.filter(x=>x===v).length
+ el('score').textContent=count('Pass')+' passed · '+count('Fail')+' failed · '+(rows.length-count('Pass')-count('Fail')-count('N/A'))+' open'
+ const bar=document.querySelector('progress')
+ bar.max=rows.length;bar.value=count('Pass')+count('Fail')+count('N/A')
+ try{localStorage.setItem(key,JSON.stringify(result))}catch{persistent=false}
+ el('status').textContent=persistent?'Saved in this browser. Export before switching devices.':'Browser storage unavailable. Export your results before closing.'
+}
+function view(name){
+ current=name
+ for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',b.textContent===name)
+ const state=result[name]??={}
+ el('model').value=state.model||''
+ el('model').oninput=()=>{state.model=el('model').value;progress()}
+ el('list').replaceChildren()
+ devices[name].forEach(([title,detail],i)=>{
+ const card=document.createElement('article')
+ card.innerHTML='<div><b></b><p></p></div><div><select><option>Open</option><option>Pass</option><option>Fail</option><option>N/A</option></select><textarea rows="2" placeholder="Notes, delay or error"></textarea></div>'
+ card.querySelector('b').textContent=(i+1)+'. '+title
+ card.querySelector('p').textContent=detail
+ const choice=card.querySelector('select'),note=card.querySelector('textarea')
+ choice.setAttribute('aria-label',title+' outcome');note.setAttribute('aria-label',title+' notes')
+ choice.value=card.dataset.v=state[i]?.outcome||'Open';note.value=state[i]?.note||''
+ choice.onchange=note.oninput=()=>{card.dataset.v=choice.value;state[i]={title,outcome:choice.value,note:note.value};progress()}
+ el('list').append(card)
+ })
+ progress()
+}
+for(const name of Object.keys(devices)){
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>view(name);document.querySelector('nav').append(b)
+}
+el('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}))
+ a.download='WizLight-results.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+view(current)
+</script></html>

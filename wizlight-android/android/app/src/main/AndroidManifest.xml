@@ -9,13 +9,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="WizLight Sync"
+        android:label="${wizLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner">
         
         <activity
-            android:name=".MainActivity"
+            android:name="com.wizlight.app.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/LaunchTheme"
@@ -46,7 +46,7 @@
 
         <!-- Android TV: no-UI launcher entry that stops a running sync session -->
         <activity
-            android:name=".StopSyncActivity"
+            android:name="com.wizlight.app.StopSyncActivity"
             android:exported="true"
             android:label="Stop WizLight sync"
             android:banner="@drawable/tv_banner_stop"
@@ -63,7 +63,7 @@
 
         <!-- Phones/tablets: Quick Settings tile -->
         <service
-            android:name=".StopSyncTileService"
+            android:name="com.wizlight.app.StopSyncTileService"
             android:exported="true"
             android:label="WizLight sync"
             android:icon="@drawable/ic_tile"
@@ -75,13 +75,13 @@
         
         <!-- Screen capture service -->
         <service
-            android:name=".ScreenCaptureService"
+            android:name="com.wizlight.app.ScreenCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
         <!-- USB media player (ExoPlayer) ambient-sync mode -->
         <activity
-            android:name=".PlayerActivity"
+            android:name="com.wizlight.app.PlayerActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:screenOrientation="landscape"

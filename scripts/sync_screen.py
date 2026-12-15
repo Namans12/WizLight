@@ -49,10 +49,11 @@ def main():
         active_regions = resolve_active_regions(settings.bulb_layout, ips)
         mode = effective_screen_sync_mode(settings.mode, active_regions)
         layout = dict(settings.bulb_layout) if mode == "zones" else {}
+        capture_config = build_optimized_capture_config(settings, active_regions)
         transport = ScreenSyncTransport(
             controller, runner.submit,
             FastBulbSenderPool(
-                max_send_hz=min(28, max(12, settings.max_fps)),
+                max_send_hz=min(28, max(12, capture_config.max_fps)),
                 prewarm_ips=ips,
                 keep_awake=settings.keep_awake,
             ),
@@ -66,8 +67,9 @@ def main():
 
         screen_sync = OptimizedScreenSync(
             on_color_change=on_color_change,
-            config=build_optimized_capture_config(settings, active_regions),
+            config=capture_config,
         )
+        screen_sync.on_capture_hold = transport.invalidate
         old_handler = signal.signal(signal.SIGINT, signal_handler)
         screen_sync.start()
         print(f"Screen sync: {mode}, {len(ips)} bulb(s), {screen_sync.capture_method.upper()}")

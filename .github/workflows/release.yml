@@ -74,6 +74,9 @@ jobs:
       - name: Build
         shell: pwsh
         run: ./packaging/build_windows.ps1
+      - name: Smoke test the portable app
+        timeout-minutes: 2
+        run: python -c "import subprocess; subprocess.run(['dist/WizLight/WizLight.exe', '--smoke-test'], check=True, timeout=60)"
       - name: Collect artifacts
         shell: pwsh
         run: |
@@ -89,17 +92,9 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS ${{ matrix.arch }} (unsigned DMG)
+    name: macOS · Apple Silicon (arm64 DMG)
     needs: version
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: intel
-            runner: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -118,24 +113,26 @@ jobs:
       - name: Check the bundle
         run: |
           app="dist/WizLight.app"
-          file "$app/Contents/MacOS/WizLight"
-          codesign -dv "$app" 2>&1 || true
+          lipo "$app/Contents/MacOS/WizLight" -verify_arch arm64
+          python -c "import subprocess; subprocess.run(['dist/WizLight.app/Contents/MacOS/WizLight', '--smoke-test'], check=True, timeout=60)"
+          codesign --verify --deep --strict "$app"
           plutil -p "$app/Contents/Info.plist" | grep -E "CFBundleShortVersionString|NSMicrophone"
       - name: Collect artifacts
         run: |
           mkdir release
           cp "dist/WizLight-${{ needs.version.outputs.version }}-macOS.dmg" \
-             "release/WizLight-${{ needs.version.outputs.version }}-macOS-${{ matrix.arch }}.dmg"
+             "release/WizLight-${{ needs.version.outputs.version }}-macOS-arm64.dmg"
+          hdiutil verify "release/WizLight-${{ needs.version.outputs.version }}-macOS-arm64.dmg"
           ls -lh release
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
-          path: release/*
+          name: macos-arm64
+          path: release/WizLight-${{ needs.version.outputs.version }}-macOS-arm64.dmg
           if-no-files-found: error
           retention-days: 14
 
   android:
-    name: Android APK
+    name: Android phone and TV (shared APK)
     needs: version
     runs-on: ubuntu-latest
     defaults:
@@ -188,7 +185,12 @@ jobs:
           apk="$GITHUB_WORKSPACE/release/WizLight-${{ needs.version.outputs.version }}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$apk"
           apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          "$apksigner" verify --print-certs "$apk" | head -n 3
+          "$apksigner" verify --print-certs "$apk"
+          aapt="$(dirname "$apksigner")/aapt"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/wiz-apk.txt"
+          grep -q "^package: name='com.wizlight.app'" "$RUNNER_TEMP/wiz-apk.txt"
+          grep -q "^launchable-activity: name='com.wizlight.app.MainActivity'" "$RUNNER_TEMP/wiz-apk.txt"
+          grep -q "^leanback-launchable-activity: name='com.wizlight.app.MainActivity'" "$RUNNER_TEMP/wiz-apk.txt"
           ls -lh "$apk"
       - uses: actions/upload-artifact@v4
         with:
@@ -226,13 +228,12 @@ jobs:
           | Windows installer | `WizLight-<version>-Setup.exe` |
           | Windows portable | `WizLight-<version>-portable.zip` (unzip anywhere, run `WizLight.exe`) |
           | macOS, Apple Silicon | `WizLight-<version>-macOS-arm64.dmg` |
-          | macOS, Intel | `WizLight-<version>-macOS-intel.dmg` |
           | Android | `WizLight-<version>.apk` |
 
           These builds are not code-signed by a paid certificate, so each OS shows a first-run warning.
 
           - **Windows:** SmartScreen shows "Windows protected your PC". Click **More info**, then **Run anyway**.
-          - **macOS:** open the DMG and drag WizLight to Applications. The first launch is blocked. Open **System Settings > Privacy & Security**, scroll down and click **Open Anyway**. Then allow **Screen Recording** (screen sync) and **Microphone** (clap detection) when asked, and restart the app.
+          - **macOS (Apple Silicon only)** — Open the verified DMG and drag WizLight to Applications. If macOS blocks the first launch, review the app in **System Settings → Privacy & Security**. Allow **Screen Recording** for sync and **Microphone** only for clap detection. Restart after granting permissions.
           - **Android:** allow **Install unknown apps** for your browser or file manager when prompted.
 
           ## Changes

@@ -18,7 +18,9 @@ import '../widgets/wizlight_backdrop.dart';
 enum _LampSetupAction { discover, addIp }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.bulbService});
+  const HomeScreen({super.key, this.bulbService, this.isTelevision = false});
+
+  final bool isTelevision;
 
   final WizBulbService? bulbService;
 
@@ -34,7 +36,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   List<WizBulb> _bulbs = const <WizBulb>[];
   SyncSettings _settings = const SyncSettings();
-  SyncRuntimeStats? _runtimeStats;
+  final _runtimeStats = ValueNotifier<SyncRuntimeStats?>(null);
   final _syncActionFocus = FocusNode(debugLabel: 'Sync action');
   final _bodyFocus = FocusNode(
       debugLabel: 'Body', canRequestFocus: false, skipTraversal: true);
@@ -53,6 +55,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _pendingAutoRetry = false;
   String? _pendingMediaUri;
   bool _loading = true;
+  bool _discovering = false;
   bool _syncRunning = false;
   bool _playerRunning = false;
   String _syncBackend = 'screen'; // 'screen' | 'usb'
@@ -77,7 +80,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _captureService = ScreenCaptureService()
       ..onStats = (stats) {
         if (mounted) {
-          setState(() => _runtimeStats = stats);
+          final hdrChanged = (_runtimeStats.value?.hdrCaptureActive ?? false) !=
+              stats.hdrCaptureActive;
+          _runtimeStats.value = stats;
+          if (hdrChanged) setState(() {});
           if (stats.hdrFallback) _noteHdrFallback();
         }
       };
@@ -125,7 +131,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       await _settingsService.saveBulbs(bulbs);
       if (!mounted) return false;
+      final leavingSetup = _tvSetup && bulbs.isNotEmpty;
       setState(() => _bulbs = bulbs.toList(growable: false));
+      if (leavingSetup) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+            _focusSyncAction();
+          }
+        });
+      }
       if (turnOffIp != null) {
         final confirmed = await _bulbService.turnOff(turnOffIp);
         if (mounted) {
@@ -217,7 +231,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted &&
               sessionId == _runningSessionId &&
               revision == _settingsRevision) {
-            final needed = restart?.isNotEmpty ?? false;
+            if (restart == null) {
+              setState(() => _status =
+                  'Live update rejected. Stop and start sync to apply these settings.');
+              break;
+            }
+            final needed = restart.isNotEmpty;
             if (needed != _restartNeeded) {
               setState(() => _restartNeeded = needed);
             }
@@ -237,7 +256,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _discover() async {
-    setState(() => _status = 'Discovering bulbs...');
+    if (_discovering || _transitioning) return;
+    setState(() {
+      _discovering = true;
+      _status = 'Discovering bulbs...';
+    });
     try {
       final discovered = await _bulbService.discover();
       if (!mounted) {
@@ -257,49 +280,73 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       setState(() => _status = 'Discovery failed: $error');
+    } finally {
+      if (mounted) setState(() => _discovering = false);
     }
   }
 
   Future<void> _addIp() async {
-    final controller = TextEditingController();
-    final ip = await showDialog<String>(
+    if (_transitioning || _discovering) return;
+    var ip = '';
+    var checking = false;
+    String? error;
+    final lamp = await showDialog<WizBulb>(
       context: context,
-      builder: (context) {
+      builder: (context) => StatefulBuilder(builder: (context, refresh) {
+        Future<void> verify() async {
+          if (checking) return;
+          if (!WizBulb.isValidIp(ip)) {
+            refresh(() => error = 'Enter a valid IPv4 bulb address.');
+            return;
+          }
+          refresh(() {
+            checking = true;
+            error = null;
+          });
+          WizBulb? reply;
+          try {
+            reply = await _bulbService.verifyIp(ip, index: _bulbs.length + 1);
+          } on SocketException {
+            // Use the same actionable message for a timeout or missing network.
+          }
+          if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) {
+            return;
+          }
+          if (reply != null) {
+            Navigator.pop(context, reply);
+          } else {
+            refresh(() {
+              checking = false;
+              error = 'No WiZ reply. Check power, Wi-Fi and the IP address.';
+            });
+          }
+        }
+
         return AlertDialog(
           title: const Text('Add WiZ Bulb IP'),
           content: TextField(
-            controller: controller,
-            decoration: const InputDecoration(hintText: '192.168.1.10'),
-            keyboardType: TextInputType.number,
+            readOnly: checking,
+            onChanged: (value) => ip = value.trim(),
+            onSubmitted: (_) => verify(),
+            decoration: InputDecoration(
+                hintText: '192.168.1.10', errorText: error, errorMaxLines: 3),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             autofocus: true,
           ),
           actions: <Widget>[
             TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel')),
             FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: const Text('Add'),
-            ),
+                onPressed: verify, child: Text(checking ? 'Checking…' : 'Add')),
           ],
         );
-      },
+      }),
     );
-    if (ip == null || ip.isEmpty) {
-      return;
+    if (lamp == null || !mounted) return;
+    if (await _saveBulbs(WizBulb.merge(_bulbs, [lamp])) && mounted) {
+      setState(() => _status = 'Verified WiZ light at ${lamp.ip}');
     }
-    if (!mounted) {
-      return;
-    }
-    if (!WizBulb.isValidIp(ip)) {
-      setState(() => _status = 'Enter a valid IPv4 bulb address.');
-      return;
-    }
-    final nextBulbs = <WizBulb>[
-      _bulbService.fromManualIp(ip, index: _bulbs.length + 1),
-    ];
-    await _saveBulbs(WizBulb.merge(_bulbs, nextBulbs));
   }
 
   Future<void> _showLampSetup() async {
@@ -369,7 +416,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (_sessionState == 'stopped' || _sessionState == 'error') {
         _settingsRevisionAtStart = null;
         // Stale numbers from the previous run must not look live.
-        _runtimeStats = null;
+        _runtimeStats.value = null;
       }
     });
     unawaited(_applyLiveSettings());
@@ -491,6 +538,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _runningSessionId = null;
     unawaited(_flushSettingsSave());
     _captureService.dispose();
+    _runtimeStats.dispose();
     _syncActionFocus.dispose();
     _bodyFocus.dispose();
     _diagnosticsScroll?.cancel();
@@ -620,7 +668,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       'appVersion': '1.0.0+1',
       'bulbs': _bulbs.map((bulb) => bulb.toJson()).toList(growable: false),
       'screenSyncSettings': _settings.toJson(),
-      'runtimeStats': _runtimeStats?.toJson() ?? <String, Object?>{},
+      'runtimeStats': _runtimeStats.value?.toJson() ?? <String, Object?>{},
       'notes': <String>[
         'WiZ local communication must be enabled on the trusted LAN.',
         'Hardware color accuracy still requires the camera validation flow.',
@@ -661,6 +709,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       children: [const WizLightBackdrop(), _buildPage()],
     );
   }
+
+  bool get _tvSetup =>
+      widget.isTelevision && _bulbs.isEmpty && !_syncRunning && !_playerRunning;
+
+  Widget _buildTvSetup() => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _sectionTitle(Icons.lightbulb_outline, 'Set up your lights'),
+            const SizedBox(height: 12),
+            const Text(
+                'Pair the bulbs in the WiZ app and enable local communication. '
+                'Connect this TV to the same network as your lights.'),
+            const SizedBox(height: 20),
+            Wrap(spacing: 16, runSpacing: 12, children: [
+              FilledButton.icon(
+                focusNode: _syncActionFocus,
+                autofocus: true,
+                onPressed: _discover,
+                icon: const Icon(Icons.search),
+                label: Text(_discovering ? 'Searching…' : 'Find lights'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _addIp,
+                icon: const Icon(Icons.add),
+                label: const Text('Add by IP'),
+              ),
+            ]),
+            if (_status != null && _status != 'Sync stopped') ...[
+              const SizedBox(height: 16),
+              Text(_status!),
+            ],
+            if (_pendingMediaUri != null) ...[
+              const SizedBox(height: 12),
+              Text('Waiting to play $_pendingMediaName'),
+            ],
+          ]),
+        ),
+      );
 
   Widget _buildPage() {
     if (_loading) {
@@ -707,57 +795,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 policy: ReadingOrderTraversalPolicy(),
                 child: Focus(
                     focusNode: _bodyFocus,
-                    child: Shortcuts(
-                        shortcuts: const <ShortcutActivator, Intent>{
-                          SingleActivator(LogicalKeyboardKey.arrowUp):
-                              PreviousFocusIntent(),
-                          SingleActivator(LogicalKeyboardKey.arrowDown):
-                              NextFocusIntent(),
-                        },
-                        child: Actions(
-                            actions: <Type, Action<Intent>>{
-                              PreviousFocusIntent:
-                                  CallbackAction<PreviousFocusIntent>(
-                                      onInvoke: (_) => _moveVertical(-1)),
-                              NextFocusIntent: CallbackAction<NextFocusIntent>(
-                                  onInvoke: (_) => _moveVertical(1)),
-                              DirectionalFocusIntent:
-                                  CallbackAction<DirectionalFocusIntent>(
-                                      onInvoke: (intent) =>
-                                          _moveHorizontal(intent.direction)),
-                            },
-                            child: SingleChildScrollView(
-                              padding: EdgeInsets.all(wide ? 32 : 16),
-                              child: Center(
-                                child: ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 960),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      _pendingSettingsNotice(),
-                                      _buildSyncHero(),
-                                      const SizedBox(height: 16),
-                                      _buildLights(),
-                                      const SizedBox(height: 16),
-                                      _buildSyncControls(),
-                                      const SizedBox(height: 16),
-                                      _buildLiveDiagnostics(),
-                                      const SizedBox(height: 16),
-                                      Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: TextButton.icon(
-                                            onPressed: _focusSyncAction,
-                                            icon:
-                                                const Icon(Icons.arrow_upward),
-                                            label: const Text('Back to sync'),
-                                          )),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            )))));
+                    onKeyEvent: _bodyKey,
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.all(wide ? 32 : 16),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 960),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _pendingSettingsNotice(),
+                              if (_tvSetup)
+                                _buildTvSetup()
+                              else ...[
+                                _buildSyncHero(),
+                                const SizedBox(height: 16),
+                                _buildLights(),
+                                const SizedBox(height: 16),
+                                _buildSyncControls(),
+                                const SizedBox(height: 16),
+                                _buildLiveDiagnostics(),
+                                const SizedBox(height: 16),
+                                Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: _focusSyncAction,
+                                      icon: const Icon(Icons.arrow_upward),
+                                      label: const Text('Back to sync'),
+                                    )),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    )));
           }),
         ),
       ),
@@ -820,7 +891,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               key: _diagnosticsBody,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildRuntimeCard(),
+                ValueListenableBuilder<SyncRuntimeStats?>(
+                  valueListenable: _runtimeStats,
+                  builder: (_, stats, child) => _buildRuntimeCard(stats),
+                ),
                 const SizedBox(height: 12),
                 _buildDiagnosticsCard(),
               ],
@@ -932,193 +1006,104 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return hidden;
   }
 
-  List<FocusNode> _bodyStops() => [for (final row in _bodyRows()) ...row];
+  KeyEventResult _bodyKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final direction = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+      LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+      LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+      LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+      _ => null,
+    };
+    if (direction == null) return KeyEventResult.ignored;
+    _moveFocus(direction, repeat: event is KeyRepeatEvent);
+    return KeyEventResult.handled;
+  }
 
-  /// Body stops grouped into visual rows (top to bottom, left to right).
-  List<List<FocusNode>> _bodyRows() {
-    final nodes = _bodyFocus.traversalDescendants
-        .where((node) =>
-            node.context != null &&
-            node.context!.mounted &&
-            node.rect.height > 0 &&
-            !_isOffstage(node.context!))
-        .toList()
-      ..sort((a, b) => a.rect.top.compareTo(b.rect.top));
-    final rows = <List<FocusNode>>[];
-    for (final node in nodes) {
-      final r = node.rect;
-      if (rows.isNotEmpty &&
-          r.center.dy >= rows.last.first.rect.top &&
-          r.center.dy <= rows.last.first.rect.bottom) {
-        rows.last.add(node);
+  // Read each global rectangle once per press. Repeated reads during sorting
+  // walk the entire render tree, and rows can move while a menu is expanding.
+  void _moveFocus(TraversalDirection direction, {required bool repeat}) {
+    final current = FocusManager.instance.primaryFocus;
+    final vertical = direction == TraversalDirection.up ||
+        direction == TraversalDirection.down;
+    final delta = direction == TraversalDirection.up ||
+            direction == TraversalDirection.left
+        ? -1
+        : 1;
+    final stops = <({FocusNode node, Rect rect})>[];
+    for (final node in _bodyFocus.traversalDescendants) {
+      final ctx = node.context;
+      if (ctx == null || !ctx.mounted || _isOffstage(ctx)) continue;
+      final rect = node.rect;
+      if (!rect.isEmpty) stops.add((node: node, rect: rect));
+    }
+    stops.sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    final rows = <List<({FocusNode node, Rect rect})>>[];
+    for (final stop in stops) {
+      if (rows.isEmpty || stop.rect.center.dy > rows.last.first.rect.bottom) {
+        rows.add([stop]);
       } else {
-        rows.add([node]);
+        rows.last.add(stop);
       }
     }
-    for (final row in rows) {
-      row.sort((a, b) => a.rect.left.compareTo(b.rect.left));
+    final index =
+        rows.indexWhere((row) => row.any((stop) => stop.node == current));
+    if (index < 0) {
+      _focusSyncAction();
+      return;
     }
-    return rows;
-  }
-
-  void _focusNode(FocusNode node) {
-    node.requestFocus();
-    final ctx = node.context;
-    if (ctx != null) {
-      Scrollable.ensureVisible(ctx,
-          alignment: 0.5, duration: const Duration(milliseconds: 120));
-    }
-  }
-
-  /// Up/Down: previous/next visual row in reading order (column kept as close
-  /// as possible). Down stops at the last row; Up from the first row
-  /// deliberately enters the header.
-  Object? _moveVertical(int delta) {
-    final rows = _bodyRows();
-    final current = FocusManager.instance.primaryFocus;
-    final rowIndex =
-        current == null ? -1 : rows.indexWhere((row) => row.contains(current));
-    if (rowIndex < 0) {
-      if (rows.isNotEmpty) {
-        _focusNode(delta > 0 ? rows.first.first : rows.last.first);
-      }
-      return null;
-    }
-    final next = rowIndex + delta;
-    if (next < 0) {
+    final row = rows[index];
+    final here = row.firstWhere((stop) => stop.node == current);
+    if (vertical && index + delta < 0) {
       _headerFocus.first.requestFocus();
-    } else if (next < rows.length) {
-      // Pick the stop in the next row closest to the current column.
-      final x = current!.rect.center.dx;
-      final target = rows[next].reduce((a, b) =>
-          (a.rect.center.dx - x).abs() <= (b.rect.center.dx - x).abs() ? a : b);
-      _focusNode(target);
+      return;
     }
-    return null;
-  }
+    if (vertical && index + delta >= rows.length) return;
 
-  /// Left/Right: nearest stop in the same visual row, otherwise stay put.
-  Object? _moveHorizontal(TraversalDirection direction) {
-    final current = FocusManager.instance.primaryFocus;
-    if (current == null) return null;
-    final here = current.rect;
-    final sign = direction == TraversalDirection.right ? 1 : -1;
-    FocusNode? best;
-    var bestDistance = double.infinity;
-    for (final node in _bodyStops()) {
-      if (node == current) continue;
-      final r = node.rect;
-      if (r.center.dy < here.top || r.center.dy > here.bottom) continue;
-      final distance = (r.center.dx - here.center.dx) * sign;
-      if (distance > 0 && distance < bestDistance) {
-        best = node;
-        bestDistance = distance;
+    // Left and right stay on this row. Vertical moves keep the nearest column.
+    final candidates = vertical ? rows[index + delta] : row;
+    FocusNode? target;
+    var best = double.infinity;
+    for (final stop in candidates) {
+      final dx = stop.rect.center.dx - here.rect.center.dx;
+      if (!vertical && dx * delta <= 0) continue;
+      if (dx.abs() < best) {
+        target = stop.node;
+        best = dx.abs();
       }
     }
-    if (best != null) _focusNode(best);
-    return null;
+    if (target == null) return;
+    target.requestFocus();
+    final ctx = target.context!;
+    final scroll = Scrollable.of(ctx);
+    final box = scroll.context.findRenderObject()! as RenderBox;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final rect = candidates.firstWhere((stop) => stop.node == target).rect;
+    // Keep visible controls still. A held key must outrun any older animation.
+    if (rect.top < top + 12 ||
+        rect.bottom > top + box.size.height - 12 ||
+        scroll.position.isScrollingNotifier.value) {
+      Scrollable.ensureVisible(ctx,
+          alignment: 0.5,
+          curve: Curves.easeOut,
+          duration: repeat ? Duration.zero : const Duration(milliseconds: 100));
+    }
   }
 
   Widget _buildSyncHero() {
-    final stats = _runtimeStats;
-    final color = stats?.primaryOutputColor;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(
-                  _playerRunning ? Icons.usb : Icons.sync,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        _syncRunning
-                            ? 'Screen sync running'
-                            : _playerRunning
-                                ? 'USB player running'
-                                : 'Ready to sync',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                      Text(
-                        _status ?? '${_bulbs.length} lamps added',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                if (color != null)
-                  Container(
-                    width: 44,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Theme.of(context).dividerColor),
-                    ),
-                  ),
-              ],
+            // Keep the focused controls and the rest of the form stable on every telemetry tick.
+            ValueListenableBuilder<SyncRuntimeStats?>(
+              valueListenable: _runtimeStats,
+              builder: (_, stats, child) => _buildSummary(stats),
             ),
-            if (stats != null) ...[
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _buildStatChip('FPS', '${stats.currentFps}'),
-                  _buildStatChip(
-                      'Send', '${stats.sendRateHz.toStringAsFixed(1)} Hz'),
-                  _buildStatChip(
-                      'Motion', stats.motionScore.toStringAsFixed(3)),
-                  _buildStatChip(
-                      'Mode', stats.mode == 'zones' ? 'Regions' : 'Single'),
-                  _buildStatChip('Color', stats.sourceColorSpace),
-                ],
-              ),
-            ],
-            if (stats?.captureLooksBlack == true) ...<Widget>[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.orange.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.orange),
-                ),
-                child: const Row(
-                  children: <Widget>[
-                    Icon(Icons.visibility_off, color: Colors.orange),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Screen looks black. Netflix, Hotstar, Sony LIV and '
-                        'some TV players block screen capture (protected '
-                        'video). For your own videos use Play from USB.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            if (_sendFailure != null) ...<Widget>[
-              const SizedBox(height: 10),
-              Row(children: <Widget>[
-                const Icon(Icons.wifi_off, color: Colors.orange),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Text("Can't reach the lamp: $_sendFailure",
-                        style: const TextStyle(fontSize: 12))),
-              ]),
-            ],
             if (_pendingMediaUri != null) ...<Widget>[
               const SizedBox(height: 10),
               SizedBox(
@@ -1164,28 +1149,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 10),
+            // Keep the remote focus stop mounted while the native dialog is
+            // open. Both actions reject repeated activations while busy.
             SizedBox(
               width: double.infinity,
               child: _syncBackend == 'usb'
                   ? FilledButton.icon(
                       autofocus: true,
                       focusNode: _syncActionFocus,
-                      onPressed:
-                          _transitioning ? null : () => _pickAndPlayUsb(),
+                      onPressed: () => _pickAndPlayUsb(),
                       icon: Icon(
                           _playerRunning ? Icons.stop : Icons.video_library),
-                      label: Text(_playerRunning
-                          ? 'Stop USB Player'
-                          : 'Pick & Play USB Video'),
+                      label: Text(_transitioning
+                          ? 'Please wait…'
+                          : _playerRunning
+                              ? 'Stop USB Player'
+                              : 'Pick & Play USB Video'),
                     )
                   : FilledButton.icon(
                       autofocus: true,
                       focusNode: _syncActionFocus,
-                      onPressed: _transitioning ? null : _toggleSync,
+                      onPressed: _toggleSync,
                       icon: Icon(_syncRunning ? Icons.stop : Icons.play_arrow),
-                      label: Text(_syncRunning
-                          ? 'Stop Screen Sync'
-                          : 'Start Screen Sync'),
+                      label: Text(_transitioning
+                          ? 'Please wait…'
+                          : _syncRunning
+                              ? 'Stop Screen Sync'
+                              : 'Start Screen Sync'),
                     ),
             ),
           ],
@@ -1194,8 +1184,102 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildSummary(SyncRuntimeStats? stats) {
+    final color = stats?.primaryOutputColor;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(
+        children: <Widget>[
+          Icon(
+            _playerRunning ? Icons.usb : Icons.sync,
+            size: 20,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  _syncRunning
+                      ? 'Screen sync running'
+                      : _playerRunning
+                          ? 'USB player running'
+                          : 'Ready to sync',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                Text(
+                  _status ?? '${_bulbs.length} lamps added',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          if (color != null)
+            Container(
+              width: 44,
+              height: 32,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Theme.of(context).dividerColor),
+              ),
+            ),
+        ],
+      ),
+      if (stats != null) ...[
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _buildStatChip('Target FPS', '${stats.currentFps}'),
+            _buildStatChip('Send', '${stats.sendRateHz.toStringAsFixed(1)} Hz'),
+            _buildStatChip('Motion', stats.motionScore.toStringAsFixed(3)),
+            _buildStatChip(
+                'Mode', stats.mode == 'zones' ? 'Regions' : 'Single'),
+            _buildStatChip('Color', stats.sourceColorSpace),
+          ],
+        ),
+      ],
+      if (stats?.captureLooksBlack == true) ...<Widget>[
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.orange.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.orange),
+          ),
+          child: const Row(
+            children: <Widget>[
+              Icon(Icons.visibility_off, color: Colors.orange),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Screen looks black. The scene may be dark or the player '
+                  'may hide video from screen capture. For local files, try USB video.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (_sendFailure != null) ...<Widget>[
+        const SizedBox(height: 10),
+        Row(children: <Widget>[
+          const Icon(Icons.wifi_off, color: Colors.orange),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text("Can't reach the lamp: $_sendFailure",
+                  style: const TextStyle(fontSize: 12))),
+        ]),
+      ],
+    ]);
+  }
+
   String? get _sendFailure {
-    final error = _runtimeStats?.sendError;
+    final error = _runtimeStats.value?.sendError;
     return (error == null || error.isEmpty) ? null : error;
   }
 
@@ -1207,7 +1291,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildBulbTile(WizBulb bulb) {
-    final inRegions = _settings.mode == 'zones';
+    final inRegions = _syncBackend == 'screen' && _settings.mode == 'zones';
     return Card(
       key: ValueKey(bulb.ip),
       child: Column(children: [
@@ -1249,36 +1333,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Expanded(
               child: FocusRing(
                   child: CheckboxListTile(
-                title: const Text('Include in screen sync'),
+                title: Text(widget.isTelevision && _bulbs.length > 1
+                    ? 'Include ${bulb.name} in screen sync'
+                    : 'Include in screen sync'),
                 controlAffinity: ListTileControlAffinity.leading,
                 value: bulb.screenSyncEnabled,
-                onChanged: _transitioning
-                    ? null
-                    : (value) {
-                        if (value == null) return;
-                        _saveBulbs([
-                          for (final item in _bulbs)
-                            item.ip == bulb.ip
-                                ? item.copyWith(screenSyncEnabled: value)
-                                : item,
-                        ]);
-                      },
+                onChanged: (value) {
+                  if (value == null) return;
+                  _saveBulbs([
+                    for (final item in _bulbs)
+                      item.ip == bulb.ip
+                          ? item.copyWith(screenSyncEnabled: value)
+                          : item,
+                  ]);
+                },
               )),
             ),
             IconButton(
               tooltip: 'Turn off ${bulb.name}',
               icon: const Icon(Icons.power_settings_new),
-              onPressed: _transitioning
-                  ? null
-                  : () {
-                      final syncing = _syncRunning || _playerRunning;
-                      _saveBulbs([
-                        for (final item in _bulbs)
-                          syncing && item.ip == bulb.ip
-                              ? item.copyWith(screenSyncEnabled: false)
-                              : item,
-                      ], turnOffIp: bulb.ip);
-                    },
+              onPressed: () {
+                final syncing = _syncRunning || _playerRunning;
+                _saveBulbs([
+                  for (final item in _bulbs)
+                    syncing && item.ip == bulb.ip
+                        ? item.copyWith(screenSyncEnabled: false)
+                        : item,
+                ], turnOffIp: bulb.ip);
+              },
             ),
           ],
         ),
@@ -1319,7 +1401,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               leading: Icon(Icons.color_lens_outlined),
               title: Text('Color Source'),
               subtitle: Text(
-                'Use sRGB for normal apps, Display P3 for OLED wide-gamut content, and Rec.2020 HDR for HDR tests.',
+                'Start with Auto. Manual gamut settings describe captured pixels. They cannot enable HDR capture.',
               ),
             ),
             ListTile(
@@ -1372,6 +1454,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
 
   Widget _buildSyncControls() {
+    final screen = _syncBackend == 'screen';
+    final converted = screen && _runtimeStats.value?.hdrCaptureActive == true;
+    final manualTone = !converted && _settings.sourceColorSpace != 'auto';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1402,11 +1487,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         icon: Icon(Icons.view_column),
                       ),
                     ],
-                    selected: <String>{_settings.mode},
-                    onSelectionChanged: (selection) {
-                      _changeSettings(
-                          _settings.copyWith(mode: selection.first));
-                    },
+                    selected: <String>{screen ? _settings.mode : 'single'},
+                    onSelectionChanged: !screen
+                        ? null
+                        : (selection) {
+                            _changeSettings(
+                                _settings.copyWith(mode: selection.first));
+                          },
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -1466,12 +1553,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _changeSettings(_settings.copyWith(brightnessFollow: value)),
               title: const Text('Follow scene brightness'),
               subtitle: const Text(
-                  'Dim scenes dim the bulb; black turns it off; B&W maps to true white.'),
+                  'With this off, the light stays at full brightness. Blank screen captures hold the last color.'),
             ),
             const SizedBox(height: 12),
             FocusRing(
                 child: DropdownButtonFormField<String>(
-              initialValue: _settings.sourceColorSpace,
+              key: ValueKey(converted),
+              initialValue: converted ? "srgb" : _settings.sourceColorSpace,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'Color Source'),
               items: const <DropdownMenuItem<String>>[
@@ -1484,29 +1572,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   value: 'display-p3',
                   child: Text('Display P3 OLED'),
                 ),
-                DropdownMenuItem(value: 'rec2020', child: Text('Rec.2020 HDR')),
+                DropdownMenuItem(
+                    value: 'rec2020', child: Text('Rec.2020 gamut')),
               ],
-              onChanged: (value) {
-                if (value != null) {
-                  _changeSettings(_settings.copyWith(sourceColorSpace: value));
-                }
-              },
+              onChanged: converted
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        _changeSettings(
+                            _settings.copyWith(sourceColorSpace: value));
+                      }
+                    },
             )),
             _ringedSwitch(
-              value: _settings.hdrToneMapping,
-              onChanged: _settings.sourceColorSpace == 'auto'
+              value: manualTone && _settings.hdrToneMapping,
+              onChanged: !manualTone
                   ? null
                   : (value) => _changeSettings(
                       _settings.copyWith(hdrToneMapping: value)),
               title: const Text('HDR tone mapping'),
-              subtitle: const Text(
-                'Not used when Source colour space is Auto.',
-              ),
+              subtitle: Text(converted
+                  ? 'HDR capture already mapped this picture to sRGB.'
+                  : manualTone
+                      ? 'Applies a tone curve to the selected color source.'
+                      : 'Choose a manual color source to enable this curve.'),
             ),
             _ringedSwitch(
-              value: _settings.hdrCapture,
-              onChanged: (value) =>
-                  _changeSettings(_settings.copyWith(hdrCapture: value)),
+              value: screen && _settings.hdrCapture,
+              onChanged: !screen
+                  ? null
+                  : (value) =>
+                      _changeSettings(_settings.copyWith(hdrCapture: value)),
               title: const Text('HDR-aware capture (Android 14+)'),
               subtitle: const Text(
                   'FP16 + BT.2020 PQ. Falls back automatically if unsupported.'),
@@ -1540,6 +1636,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             _buildSlider(
               label: 'Minimum brightness',
+              enabled: _settings.brightnessFollow,
               value: _settings.minBrightness.clamp(10, 60).toDouble(),
               min: 10,
               max: 60,
@@ -1548,9 +1645,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _settings.copyWith(minBrightness: value.round()),
             ),
             _ringedSwitch(
-              value: _settings.ignoreLetterbox,
-              onChanged: (value) =>
-                  _changeSettings(_settings.copyWith(ignoreLetterbox: value)),
+              value: screen && _settings.ignoreLetterbox,
+              onChanged: !screen
+                  ? null
+                  : (value) => _changeSettings(
+                      _settings.copyWith(ignoreLetterbox: value)),
               title: const Text('Ignore letterbox bars'),
             ),
           ],
@@ -1566,6 +1665,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required double max,
     required SyncSettings Function(double) settingsForValue,
     int? divisions,
+    bool enabled = true,
   }) {
     return RemoteSlider(
       label: label,
@@ -1573,8 +1673,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       min: min,
       max: max,
       divisions: divisions,
-      onChanged: (value) =>
-          _changeSettings(settingsForValue(value), debounceSave: true),
+      onChanged: !enabled
+          ? null
+          : (value) =>
+              _changeSettings(settingsForValue(value), debounceSave: true),
       onChangeEnd: (_) {
         unawaited(_applyLiveSettings());
         unawaited(_flushSettingsSave());
@@ -1582,8 +1684,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildRuntimeCard() {
-    final stats = _runtimeStats;
+  Widget _buildRuntimeCard(SyncRuntimeStats? stats) {
     final color = stats?.primaryOutputColor;
     final fallbackReason = stats?.hdrFallbackReason;
     return Card(
@@ -1596,7 +1697,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             Text('Mode: ${stats?.mode ?? '-'}'),
             Text(
-              'FPS: ${stats?.currentFps ?? '-'} / requested ${stats?.requestedFps ?? '-'}',
+              'Target FPS: ${stats?.currentFps ?? '-'} / requested ${stats?.requestedFps ?? '-'}',
             ),
             Text(
               'Frame: ${stats?.frameTimeMs.toStringAsFixed(1) ?? '-'} ms',
@@ -1640,6 +1741,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: const TextStyle(color: Colors.orange)),
             Text('Frames: ${stats?.framesProcessed ?? 0}'),
             Text('Replayed frames: ${stats?.replayedFrames ?? 0}'),
+            if (stats?.captureBackend == 'mediaprojection') ...[
+              Text(
+                  'Blank or overlay frames skipped: ${stats?.rejectedFrames ?? 0}'),
+              Text(
+                  'Longest gap between frames: ${stats?.longestGapMs ?? 0} ms'),
+              Text('Longest output hold: ${stats?.longestHoldMs ?? 0} ms'),
+              if (stats?.lastHoldReason != null)
+                Text(
+                    '${stats!.outputHeld ? "Lights held" : "Last hold"}: ${stats.lastHoldReason}'),
+            ],
             Text(
                 'Since last new frame: ${stats?.freshFrameAgeMs == null ? '-' : '${stats!.freshFrameAgeMs} ms'}'),
             if (color != null) ...<Widget>[

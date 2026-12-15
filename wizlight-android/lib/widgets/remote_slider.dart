@@ -34,6 +34,15 @@ class RemoteSlider extends StatefulWidget {
 class _RemoteSliderState extends State<RemoteSlider> {
   late final _focus = FocusNode(debugLabel: 'Slider: ${widget.label}');
   bool _focused = false;
+  // Several repeat events can arrive before Flutter rebuilds the parent.
+  double? _pendingValue;
+
+  @override
+  void didUpdateWidget(RemoteSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _pendingValue = null;
+  }
+
   bool _keyboardMode = isKeyboardFocusMode();
 
   @override
@@ -64,9 +73,12 @@ class _RemoteSliderState extends State<RemoteSlider> {
         key == LogicalKeyboardKey.arrowRight) {
       final step = (widget.max - widget.min) / (widget.divisions ?? 20);
       final direction = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
-      widget.onChanged?.call(
-        (widget.value + direction * step).clamp(widget.min, widget.max),
-      );
+      final current = _pendingValue ?? widget.value;
+      final next = (current + direction * step).clamp(widget.min, widget.max);
+      if (next != current) {
+        _pendingValue = next;
+        widget.onChanged?.call(next);
+      }
       // Also consume arrows at min/max; focus must not jump sideways.
       return KeyEventResult.handled;
     }
@@ -84,16 +96,6 @@ class _RemoteSliderState extends State<RemoteSlider> {
       onKeyEvent: _handleKey,
       onFocusChange: (focused) {
         setState(() => _focused = focused);
-        // Only keyboard / D-pad focus scrolls; never move content under a
-        // finger.
-        if (focused && isKeyboardFocusMode()) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _focus.hasFocus) {
-              Scrollable.ensureVisible(context,
-                  alignment: 0.5, duration: const Duration(milliseconds: 120));
-            }
-          });
-        }
       },
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
@@ -102,8 +104,7 @@ class _RemoteSliderState extends State<RemoteSlider> {
           color: ring ? scheme.primaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-              color: ring ? scheme.primary : scheme.outlineVariant,
-              width: ring ? 3 : 2),
+              color: ring ? scheme.primary : scheme.outlineVariant, width: 3),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

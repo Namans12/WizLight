@@ -73,6 +73,7 @@ def test_hidden_diagnostics_do_not_update_detail_widgets():
     }
     gui = SimpleNamespace(
         _screen_sync_debug_id=None,
+        _current_view="lights", _minimized_to_tray=False, _live_details_open=True,
         screen_sync=SimpleNamespace(is_running=True, debug_snapshot=snapshot),
         sync_target_preview=Mock(), sync_output_preview=Mock(),
         _set_color_panel=Mock(), _set_metric=Mock(), _set_sync_running_ui=Mock(), _update_sync_preview=Mock(),
@@ -83,6 +84,8 @@ def test_hidden_diagnostics_do_not_update_detail_widgets():
     gui.advanced_debug_var.get.return_value = False
     WizLightModernGUI._refresh_screen_sync_debug(gui)
     gui.screen_sync_debug_runtime.set.assert_not_called()
+    gui._set_metric.assert_not_called()
+    gui._set_color_panel.assert_not_called()
     gui._update_sync_preview.assert_called_once_with(gui.screen_sync, (1, 2, 3))
     gui.root.after.assert_called_once_with(350, gui._refresh_screen_sync_debug)
     gui.status_indicator.configure.assert_called_once_with(fg_color="green")
@@ -115,10 +118,10 @@ def test_view_switch_redraws_only_the_two_changed_navigation_buttons():
 
     assert gui._current_view == "lights"
     gui._view_buttons["sync"].configure.assert_called_once_with(
-        fg_color="transparent", text_color="#A5B7CF",
+        fg_color="transparent", text_color="#B8BEDB",
     )
     gui._view_buttons["lights"].configure.assert_called_once_with(
-        fg_color="#244D7B", text_color="#FFFFFF",
+        fg_color="#433984", text_color="#FFFFFF",
     )
     gui._view_buttons["bulbs"].configure.assert_not_called()
     gui._view_buttons["tools"].configure.assert_not_called()
@@ -168,3 +171,13 @@ def test_capture_callback_sends_without_calling_tk_from_worker(monkeypatch):
     gui.screen_sync.on_color_change({"all": (25, 100, 200)})
     transport.send.assert_called_once_with({"192.0.2.1": (25, 100, 200)}, 180)
     gui.root.after.assert_not_called()
+
+def test_new_edit_cancels_restart_before_save_debounce():
+    gui = SimpleNamespace(
+        _screen_sync_reconfigure_id="restart", _screen_sync_settings_save_id=None,
+        root=Mock(), _save_screen_sync_settings=Mock(), screen_sync=None,
+    )
+    WizLightModernGUI._queue_screen_sync_settings_save(gui)
+    gui.root.after_cancel.assert_called_once_with("restart")
+    assert gui._screen_sync_reconfigure_id is None
+    gui.root.after.assert_called_once_with(180, gui._save_screen_sync_settings)

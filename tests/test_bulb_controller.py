@@ -416,12 +416,14 @@ async def test_prepare_screen_sync_mappers_wires_mixing_model(monkeypatch):
     controller = BulbController()
     monkeypatch.setattr(controller, "_get_bulb", lambda ip: FakeBulb())
 
-    await controller.prepare_screen_sync_mappers(["192.168.1.60"], mixing_model="physical")
+    await controller.prepare_screen_sync_mappers(["192.168.1.60", "192.168.1.62"], mixing_model="physical")
     assert controller._gamut_mappers["192.168.1.60"].profile.mixing_model == "physical"
 
     # Switching back to heuristic must invalidate the cached mapper and rebuild.
     await controller.prepare_screen_sync_mappers(["192.168.1.60"], mixing_model="heuristic")
     assert controller._gamut_mappers["192.168.1.60"].profile.mixing_model == "heuristic"
+    await controller.prepare_screen_sync_mappers(["192.168.1.62"], mixing_model="heuristic")
+    assert controller._gamut_mappers["192.168.1.62"].profile.mixing_model == "heuristic"
 
 
 @pytest.mark.asyncio

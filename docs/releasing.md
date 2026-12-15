@@ -1,11 +1,17 @@
 # Releasing WizLight
 
-Releases are built and published by `.github/workflows/release.yml` when you push a tag `vX.Y.Z`. One release carries:
+A `vX.Y.Z` tag push triggers `.github/workflows/release.yml`. A release contains four packages and a checksum file.
 
 - `WizLight-<version>-Setup.exe` and `WizLight-<version>-portable.zip` (Windows)
-- `WizLight-<version>-macOS-arm64.dmg` and `WizLight-<version>-macOS-intel.dmg` (macOS, unsigned)
+- `WizLight-<version>-macOS-arm64.dmg` (macOS, Apple Silicon only)
 - `WizLight-<version>.apk` (Android)
 - `SHA256SUMS.txt`
+
+## Preview checks
+
+The normal release uses the existing desktop interface. CI exercises first-run setup, all four desktop pages, tray restore and clean shutdown with a temporary empty profile. The Windows and macOS release jobs repeat this with the frozen app. The Qt preview stays separate. Verify screen-recording permission, display selection and the physical lights on a Mac before treating that platform as validated.
+
+For a side-by-side Android preview, run a normal Flutter build once to generate the Gradle wrapper. From `wizlight-android/android`, run `./gradlew -PwizPreview=true :app:assembleRelease` (on Windows use `./gradlew.bat`). Take `../build/app/outputs/apk/release/app-release.apk`. Check the application ID with `aapt dump badging`. Only `com.wizlight.app.preview` is the separate debug-signed preview. The release job requires the standard ID and both phone and TV launcher entries.
 
 ## Cut a release
 
@@ -39,7 +45,7 @@ Artifacts are attached to the run for 14 days. The `publish` job only runs for t
 
 ## Android signing secrets
 
-The APK is signed with the debug key unless all four repository secrets exist (Settings > Secrets and variables > Actions). Without them the build still succeeds and prints a warning. The secrets are never exposed to `pull_request` runs, so PR builds are always debug-signed. Android refuses to update an app signed with a different key, so create the real key before the first public release and keep it forever.
+Tagged releases require all four repository secrets (Settings → Secrets and variables → Actions). Manual runs use the release key when configured and warn before falling back to debug signing. Pull request builds always use a debug key. Android refuses to update an app signed with a different key, so create the real key before the first public release and keep it forever.
 
 | Secret | Value |
 | --- | --- |
@@ -68,4 +74,22 @@ keyPassword=...
 
 ## macOS notes
 
-The DMGs are not notarized. PyInstaller ad-hoc signs the app, which is enough to run on Apple Silicon after the user clicks **Open Anyway** in System Settings > Privacy & Security. Apple Silicon and Intel builds are separate, built natively on `macos-26` and `macos-26-intel` runners. See `packaging/macos_README.md` for signing and notarization with a Developer ID.
+The Mac job builds on `macos-26`, checks the executable with `lipo "$app/Contents/MacOS/WizLight" -verify_arch arm64` and runs the packaged startup test. It uploads one disk image as the `macos-arm64` artifact. PyInstaller signs the app ad hoc. The DMG is not notarized. See the [Mac build guide](../packaging/macos_README.md) for Developer ID signing and notarization.
+
+The website expects the four packages above and `SHA256SUMS.txt`. Keep `site/release.json` unchanged until a complete stable release is public. Then run `python scripts/update_site_release.py` and verify every asset before deploying the site.
+
+## Optional Qt desktop preview
+
+Keep the preview separate from the standard release. Install the pinned PySide6 dependency and build from the repository root. Use a fresh output directory if you already have a preview in use.
+
+```powershell
+py -3.10 -m pip install PySide6==6.9.1
+$env:WIZ_QT_PREVIEW = '1'
+try {
+    py -3.10 -m PyInstaller --distpath output/qt-preview/windows --workpath build/qt-preview packaging/WizLight.spec
+} finally {
+    Remove-Item Env:WIZ_QT_PREVIEW
+}
+```
+
+The Windows folder includes `Start test profile.cmd` for isolated settings. Check `WizLight-Qt.exe --smoke-test` and the [device checklist](device-checklist.html) before distributing. See [Mac preview commands](device-preflight.md#mac-preview-from-github-actions) for the distinct bundle identifier and local build. The smoke test uses temporary settings and does not test capture, microphones, real tray activation or bulb delivery.

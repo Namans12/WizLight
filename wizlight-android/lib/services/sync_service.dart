@@ -239,6 +239,11 @@ class SyncRuntimeStats {
     this.datagramsSent = 0,
     this.framesProcessed = 0,
     this.replayedFrames = 0,
+    this.rejectedFrames = 0,
+    this.longestGapMs = 0,
+    this.longestHoldMs = 0,
+    this.lastHoldReason,
+    this.outputHeld = false,
     this.freshFrameAgeMs,
     this.targetColors = const <String, Color>{},
     this.outputColors = const <String, Color>{},
@@ -284,6 +289,11 @@ class SyncRuntimeStats {
   final int datagramsSent;
   final int framesProcessed;
   final int replayedFrames;
+  final int rejectedFrames;
+  final int longestGapMs;
+  final int longestHoldMs;
+  final String? lastHoldReason;
+  final bool outputHeld;
   final int? freshFrameAgeMs;
   final Map<String, Color> targetColors;
   final Map<String, Color> outputColors;
@@ -343,6 +353,11 @@ class SyncRuntimeStats {
       'datagramsSent': datagramsSent,
       'framesProcessed': framesProcessed,
       'replayedFrames': replayedFrames,
+      'rejectedFrames': rejectedFrames,
+      'longestGapMs': longestGapMs,
+      'longestHoldMs': longestHoldMs,
+      'lastHoldReason': lastHoldReason,
+      'outputHeld': outputHeld,
       'freshFrameAgeMs': freshFrameAgeMs,
       'updatesSent': updatesSent,
       'targetColors': _encodeColorMap(targetColors),
@@ -399,6 +414,11 @@ class SyncRuntimeStats {
       datagramsSent: (map['datagramsSent'] as num?)?.toInt() ?? 0,
       framesProcessed: (map['framesProcessed'] as num?)?.toInt() ?? 0,
       replayedFrames: (map['replayedFrames'] as num?)?.toInt() ?? 0,
+      rejectedFrames: (map['rejectedFrames'] as num?)?.toInt() ?? 0,
+      longestGapMs: (map['longestGapMs'] as num?)?.toInt() ?? 0,
+      longestHoldMs: (map['longestHoldMs'] as num?)?.toInt() ?? 0,
+      lastHoldReason: map['lastHoldReason'] as String?,
+      outputHeld: map['outputHeld'] == true,
       freshFrameAgeMs: (map['freshFrameAgeMs'] as num?)?.toInt(),
       targetColors: _decodeColorMap(map['targetColors']),
       outputColors: _decodeColorMap(map['outputColors']),

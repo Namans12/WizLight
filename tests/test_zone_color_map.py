@@ -75,7 +75,7 @@ def test_engine_partial_updates_never_paint_left_lamp_with_right_colour(monkeypa
             engine._running = False
         return {"left": RED, "right": next(right_colors, BLUE)}
 
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", extract)
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)

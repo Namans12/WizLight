@@ -42,7 +42,7 @@ class CoalescingAsyncDispatcher:
 
     def _on_done(self, _future: Future) -> None:
         with self._lock:
-            if self._closed:
+            if self._closed or self._future is not _future:
                 return
             pending = self._pending
             self._pending = None
@@ -50,6 +50,13 @@ class CoalescingAsyncDispatcher:
                 self._future = None
                 return
             self._start_locked(pending)
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._pending = None
+            future, self._future = self._future, None
+            if future is not None:
+                future.cancel()
 
     def close(self) -> None:
         """Stop accepting updates and cancel any queued work."""

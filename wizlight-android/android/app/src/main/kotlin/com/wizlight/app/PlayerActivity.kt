@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import android.graphics.Color
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -26,7 +28,7 @@ import androidx.media3.exoplayer.ExoPlayer
 
 /**
  * USB media player front-end. Plays a local (non-DRM) media URI with ExoPlayer,
- * renders to a TextureView, samples decoded frames via getBitmap, and feeds them
+ * copies decoded SurfaceView frames on the sampling thread and feeds them
  * to the shared [ColorSyncEngine] — no MediaProjection, no secure-surface risk,
  * pristine frames. Shares color mapping; screen-capture-only crop/HDR/zones settings are not applied.
  */
@@ -47,10 +49,18 @@ class PlayerActivity : Activity() {
 
     private val engine = ColorSyncEngine()
     private var player: ExoPlayer? = null
-    private lateinit var textureView: TextureView
+    private lateinit var videoView: View
+    @Volatile private var foreground = false
+    @Volatile private var generation = 0
+    @Volatile private var compatibilityMode = false
+    private var copyFailures = 0
     private lateinit var videoContainer: FrameLayout
     private lateinit var hudView: TextView
     private var videoSize: VideoSize = VideoSize.UNKNOWN
+    private var resumePlayback = false
+    private var lastSeekAt = 0L
+    private var framesProcessed = 0L
+    private var frameTimeMs = 0.0
     private val hideHud = Runnable { hudView.visibility = View.GONE }
 
     private val playerListener = object : Player.Listener {
@@ -75,13 +85,20 @@ class PlayerActivity : Activity() {
             }
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isSyncing && foreground && isPlaying) {
+                mainHandler.removeCallbacks(frameTick)
+                mainHandler.post(frameTick)
+            }
+        }
+
         override fun onVideoSizeChanged(size: VideoSize) {
             videoSize = size
             fitVideo()
         }
     }
 
-    /** Letterbox the TextureView to the video's aspect ratio so sampling only sees video pixels. */
+    /** Letterbox the video view to the video's aspect ratio so sampling only sees video pixels. */
     private fun fitVideo() {
         val cw = videoContainer.width
         val ch = videoContainer.height
@@ -90,13 +107,13 @@ class PlayerActivity : Activity() {
         var vh = videoSize.height.toFloat()
         if (videoSize.unappliedRotationDegrees % 180 != 0) { val t = vw; vw = vh; vh = t }
         val scale = minOf(cw / vw, ch / vh)
-        val lp = textureView.layoutParams as FrameLayout.LayoutParams
+        val lp = videoView.layoutParams as FrameLayout.LayoutParams
         val w = (vw * scale).toInt().coerceAtLeast(1)
         val h = (vh * scale).toInt().coerceAtLeast(1)
         if (lp.width != w || lp.height != h) {
             lp.width = w
             lp.height = h
-            textureView.layoutParams = lp
+            videoView.layoutParams = lp
         }
     }
 
@@ -116,14 +133,25 @@ class PlayerActivity : Activity() {
                 if (exo.playWhenReady) { exo.pause(); showHud("Paused") } else { exo.play(); showHud("Playing") }
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                exo.seekTo((exo.currentPosition + 10_000L).coerceAtMost(if (exo.duration > 0) exo.duration else Long.MAX_VALUE))
-                showHud("+10 s")
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (event.repeatCount == 0) {
+                    val play = keyCode == KeyEvent.KEYCODE_MEDIA_PLAY
+                    exo.playWhenReady = play
+                    showHud(if (play) "Playing" else "Paused")
+                }
                 return true
             }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                exo.seekTo((exo.currentPosition - 10_000L).coerceAtLeast(0L))
-                showHud("-10 s")
+                // A held D-pad can otherwise queue seeks faster than a USB drive can decode.
+                if (event.repeatCount > 0 && event.eventTime - lastSeekAt < 250L) return true
+                lastSeekAt = event.eventTime
+                val forward = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+                val limit = exo.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+                val target = (exo.currentPosition + if (forward) 10_000L else -10_000L).coerceIn(0L, limit)
+                generation++
+                exo.seekTo(target)
+                showHud(if (forward) "+10 s" else "-10 s")
                 return true
             }
         }
@@ -132,6 +160,7 @@ class PlayerActivity : Activity() {
 
     private val sampleBitmap: Bitmap = Bitmap.createBitmap(GRID, GRID, Bitmap.Config.ARGB_8888)
     private val samplePixels = IntArray(GRID * GRID)
+    private val sampleGrid = mapOf("all" to samplePixels)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sampleThread: HandlerThread? = null
@@ -147,10 +176,12 @@ class PlayerActivity : Activity() {
 
     private val frameTick = object : Runnable {
         override fun run() {
-            if (!isSyncing) return
-            captureAndSubmit()
-            val delay = Math.max(15L, (1000L / Math.max(cadenceFps, 1)).toLong())
-            mainHandler.postDelayed(this, delay)
+            if (!isSyncing || !foreground) return
+            // Sample paused seeks occasionally, without reading back a static
+            // texture at full rate. Don't submit an empty buffering surface.
+            val exo = player ?: return
+            if (exo.playbackState == Player.STATE_READY) captureAndSubmit()
+            mainHandler.postDelayed(this, if (exo.isPlaying) 1000L / cadenceFps.coerceIn(1, 30) else 250L)
         }
     }
 
@@ -158,10 +189,10 @@ class PlayerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        textureView = TextureView(this)
+        videoView = SurfaceView(this)
         videoContainer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         videoContainer.addView(
-            textureView,
+            videoView,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER,
             ),
@@ -208,14 +239,13 @@ class PlayerActivity : Activity() {
         val exo = ExoPlayer.Builder(this).build()
         player = exo
         exo.addListener(playerListener)
-        exo.setVideoTextureView(textureView)
+        exo.setVideoSurfaceView(videoView as SurfaceView)
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
         exo.prepare()
         exo.playWhenReady = true
 
         active = this
         isSyncing = true
-        mainHandler.postDelayed(frameTick, 250L)
         SyncSessionRegistry.running(sessionId)
         } catch (error: Exception) {
             sessionFailure = error.message ?: "Player startup failed"
@@ -250,29 +280,82 @@ class PlayerActivity : Activity() {
     }
 
     private fun captureAndSubmit() {
-        val view = textureView
-        if (!view.isAvailable || !framePending.compareAndSet(false, true)) return
-        try {
-            view.getBitmap(sampleBitmap)
-        } catch (_: Throwable) {
-            framePending.set(false)
+        val worker = sampleHandler ?: return
+        if (!framePending.compareAndSet(false, true)) return
+        val startedAt = SystemClock.elapsedRealtimeNanos()
+        val version = generation
+        val view = videoView
+        if (view is TextureView) {
+            // Legacy decoder fallback only. Never pass a View to the worker.
+            val ready = try {
+                view.isAvailable && view.getBitmap(sampleBitmap) === sampleBitmap
+            } catch (_: RuntimeException) { false }
+            if (!ready || !worker.post { processSample(startedAt, version) }) framePending.set(false)
             return
         }
-        sampleBitmap.getPixels(samplePixels, 0, GRID, 0, 0, GRID, GRID)
-        val grid = samplePixels.copyOf()
-        sampleHandler?.post {
-            try {
-                // Install queued settings here, on the worker, never while a frame is mid-flight.
-                engine.applyPendingSettings()
-                engine.submitFrame(mapOf("all" to grid), GRID)
-                cadenceFps = engine.currentFps
-                if (engine.updatesSent > 0) lastError = null
-            } catch (error: Exception) {
-                lastError = error.message ?: error.toString()
+        val surface = (view as SurfaceView).holder.surface
+        if (!surface.isValid || !worker.post {
+            if (!current(version) || !surface.isValid) {
+                framePending.set(false)
+                return@post
             }
-            framePending.set(false)
+            try {
+                // Some versions do real work inside request(), before the callback.
+                PixelCopy.request(surface, sampleBitmap, { result ->
+                    if (result == PixelCopy.SUCCESS) {
+                        copyFailures = 0
+                        processSample(startedAt, version)
+                    } else copyFailed(version, result)
+                }, worker)
+            } catch (_: RuntimeException) {
+                copyFailed(version, PixelCopy.ERROR_UNKNOWN)
+            }
+        }) framePending.set(false)
+    }
+
+    private fun current(version: Int) = isSyncing && foreground && version == generation
+
+    private fun copyFailed(version: Int, result: Int) {
+        try {
+            if (!current(version)) return
+            lastError = "Video sample unavailable ($result)"
             maybePostStatus()
+            // A decoder may have no first buffer yet. Do not switch on a single miss.
+            if (++copyFailures >= 6) mainHandler.post {
+                if (!current(version) || compatibilityMode) return@post
+                val exo = player ?: return@post
+                generation++
+                compatibilityMode = true
+                val fallback = TextureView(this)
+                val params = videoView.layoutParams
+                videoContainer.removeView(videoView)
+                videoView = fallback
+                videoContainer.addView(fallback, 0, params)
+                exo.setVideoTextureView(fallback)
+                fitVideo()
+                showHud("Using compatibility sampling")
+            }
+        } finally {
+            framePending.set(false)
         }
+    }
+
+    private fun processSample(startedAt: Long, version: Int) {
+        try {
+            if (!current(version)) return
+            sampleBitmap.getPixels(samplePixels, 0, GRID, 0, 0, GRID, GRID)
+            engine.applyPendingSettings()
+            engine.submitFrame(sampleGrid, GRID)
+            cadenceFps = engine.currentFps
+            framesProcessed++
+            frameTimeMs = (SystemClock.elapsedRealtimeNanos() - startedAt) / 1_000_000.0
+            lastError = null
+        } catch (error: Exception) {
+            lastError = error.message ?: error.toString()
+        } finally {
+            framePending.set(false)
+        }
+        if (isSyncing) maybePostStatus()
     }
 
     private fun maybePostStatus() {
@@ -282,8 +365,9 @@ class PlayerActivity : Activity() {
         val payload = HashMap<String, Any?>(engine.statusExtras())
         payload["captureBackend"] = "usb_media_player"
         payload["hdrCaptureActive"] = false
-        payload["captureBufferFormat"] = "rgba8888"
-        payload["frameTimeMs"] = 0.0
+        payload["captureBufferFormat"] = if (compatibilityMode) "rgba8888 (TextureView)" else "rgba8888 (PixelCopy)"
+        payload["frameTimeMs"] = frameTimeMs
+        payload["framesProcessed"] = framesProcessed
         payload["lastError"] = lastError
         SyncBridge.post("onSyncUpdate", payload)
     }
@@ -303,14 +387,21 @@ class PlayerActivity : Activity() {
     }
 
     override fun onPause() {
-        super.onPause()
+        foreground = false
+        generation++
+        mainHandler.removeCallbacks(frameTick)
+        resumePlayback = player?.playWhenReady == true
         player?.pause()
+        super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         if (isSyncing) {
-            player?.play()
+            if (resumePlayback) player?.play()
+            mainHandler.removeCallbacks(frameTick)
+            mainHandler.post(frameTick)
         }
     }
 

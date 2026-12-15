@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wizlight_android/main.dart';
+import 'fake_verification.dart';
 import 'package:wizlight_android/models/wiz_bulb.dart';
 import 'package:wizlight_android/services/settings_service.dart';
 
@@ -51,7 +52,8 @@ Future<List<MethodCall>> _pumpHome(
   });
   addTearDown(() => tester.binding.defaultBinaryMessenger
       .setMockMethodCallHandler(_channel, null));
-  await tester.pumpWidget(const WizLightAndroidApp(isTelevision: false));
+  await tester.pumpWidget(
+      WizLightAndroidApp(bulbService: FakeVerification(), isTelevision: false));
   await tester.pumpAndSettle();
   return calls;
 }

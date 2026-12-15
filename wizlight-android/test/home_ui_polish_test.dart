@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wizlight_android/main.dart';
+import 'fake_verification.dart';
 import 'package:wizlight_android/models/wiz_bulb.dart';
 import 'package:wizlight_android/services/settings_service.dart';
 import 'package:wizlight_android/services/sync_service.dart';
@@ -55,7 +56,8 @@ Future<List<MethodCall>> _pumpHome(
   });
   addTearDown(() => tester.binding.defaultBinaryMessenger
       .setMockMethodCallHandler(_channel, null));
-  await tester.pumpWidget(WizLightAndroidApp(isTelevision: tv));
+  await tester.pumpWidget(
+      WizLightAndroidApp(bulbService: FakeVerification(), isTelevision: tv));
   await tester.pumpAndSettle();
   return calls;
 }
@@ -66,6 +68,112 @@ Finder _slider(String label) => find.descendant(
     );
 
 void main() {
+  testWidgets('TV starts at setup and focuses sync after adding a lamp',
+      (tester) async {
+    await _pumpHome(tester,
+        tv: true, withLamp: false, size: const Size(1280, 720));
+    expect(find.text('Set up your lights'), findsOneWidget);
+    expect(find.text('Start Screen Sync'), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Sync action');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '192.0.2.99');
+    await tester.tap(find.text('Add').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No WiZ reply'), findsOneWidget);
+    expect(await SettingsService().loadBulbs(), isEmpty);
+    await tester.enterText(find.byType(TextField), '192.0.2.4');
+    await tester.tap(find.text('Add').last);
+    await tester.pumpAndSettle();
+    expect((await SettingsService().loadBulbs()).single.mac, '123456abcdef');
+    expect(find.text('Start Screen Sync').hitTestable(), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'Sync action');
+  });
+
+  testWidgets('TV keeps focus and rejects a second start during permission',
+      (tester) async {
+    final permission = Completer<bool>();
+    final calls = await _pumpHome(tester, tv: true, size: const Size(1280, 720),
+        nativeHandler: (call) async {
+      if (call.method == 'requestPermission') return permission.future;
+      if (call.method == 'querySession') return {'state': 'stopped'};
+      return null;
+    });
+    final action = FocusManager.instance.primaryFocus!;
+    expect(action.debugLabel, 'Sync action');
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(action.hasPrimaryFocus, isTrue);
+    }
+    expect(calls.where((c) => c.method == 'requestPermission'), hasLength(1));
+    permission.complete(false);
+    await tester.pumpAndSettle();
+    expect(action.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(action.hasPrimaryFocus, isFalse);
+  });
+
+  testWidgets(
+      'TV stats update without rebuilding sliders or interrupting held Down',
+      (tester) async {
+    await _pumpHome(tester,
+        tv: true,
+        size: const Size(1280, 720),
+        runningBackend: 'screen',
+        onUpdateSettings: (_) => {'accepted': true});
+    final slider = tester.widget<RemoteSlider>(find.byType(RemoteSlider).first);
+    final seen = <FocusNode>{};
+    for (var i = 0; i < 10; i++) {
+      if (i == 0) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      } else {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      }
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onSyncUpdate', {'currentFps': 10 + i})),
+          (_) {});
+      await tester.pump(const Duration(milliseconds: 35));
+      expect(seen.add(FocusManager.instance.primaryFocus!), isTrue);
+      expect(find.text('Target FPS: ${10 + i}'), findsOneWidget);
+      expect(tester.widget<RemoteSlider>(find.byType(RemoteSlider).first),
+          same(slider));
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    final focused = FocusManager.instance.primaryFocus!;
+    expect(focused.rect.top, greaterThan(55));
+    expect(focused.rect.bottom, lessThanOrEqualTo(720));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus, seen.elementAt(8));
+  });
+
+  testWidgets(
+      'TV moves across a row without scrolling or escaping to the header',
+      (tester) async {
+    await _pumpHome(tester, tv: true, size: const Size(1280, 720));
+    final scroll =
+        Scrollable.of(tester.element(find.text('Start Screen Sync'))).position;
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    final checkbox = FocusManager.instance.primaryFocus!;
+    expect(scroll.pixels, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus!.rect.left,
+        greaterThanOrEqualTo(checkbox.rect.right));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus, checkbox);
+    expect(scroll.pixels, 0);
+  });
+
   testWidgets('home paints a full-screen gradient and drops the old hints',
       (tester) async {
     await _pumpHome(tester);
@@ -226,6 +334,35 @@ void main() {
     expect(find.text('HDR fallback: No usable HDR frames'), findsOneWidget);
   });
 
+  testWidgets(
+      'rejected live setting is visible and fixed brightness disables the floor',
+      (tester) async {
+    await _pumpHome(tester,
+        runningBackend: 'screen', onUpdateSettings: (_) => {'accepted': false});
+    final toggle = find.text('Follow scene brightness');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Live update rejected'), findsOneWidget);
+    expect(
+        tester.widget<Slider>(_slider('Minimum brightness')).onChanged, isNull);
+  });
+
+  testWidgets('PQ disables redundant source conversion until SDR fallback',
+      (tester) async {
+    await _pumpHome(tester, runningBackend: 'screen');
+    for (final active in [true, false]) {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          _channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+              MethodCall('onSyncUpdate', {'hdrCaptureActive': active})),
+          (_) {});
+      await tester.pumpAndSettle();
+      expect(find.textContaining('already mapped'),
+          active ? findsOneWidget : findsNothing);
+    }
+  });
+
   for (final backend in ['screen', 'usb']) {
     testWidgets(
         '$backend applies changes live and prompts only for a restart key',
@@ -239,6 +376,37 @@ void main() {
           ],
         };
       });
+
+      if (backend == 'usb') {
+        expect(
+            tester
+                .widget<SegmentedButton<String>>(find.ancestor(
+                    of: find.text('Regions'),
+                    matching: find.byType(SegmentedButton<String>)))
+                .onSelectionChanged,
+            isNull);
+        for (final name in [
+          'Ignore letterbox bars',
+          'HDR-aware capture (Android 14+)'
+        ]) {
+          expect(
+              tester
+                  .widget<SwitchListTile>(
+                      find.widgetWithText(SwitchListTile, name))
+                  .onChanged,
+              isNull);
+        }
+        await tester.ensureVisible(find.text('Cinema'));
+        await tester.tap(find.text('Cinema'));
+        await tester.pumpAndSettle();
+        expect(
+            calls
+                .singleWhere((call) => call.method == 'updateSettings')
+                .arguments,
+            containsPair('syncProfile', 'cinema'));
+        expect(find.text('Restart needed'), findsNothing);
+        return;
+      }
 
       final regions = find.text('Regions');
       await tester.ensureVisible(regions);
@@ -291,7 +459,8 @@ void main() {
           'pickMedia' => 'content://test/video.mp4',
           'updateSettings' => {
               'accepted': true,
-              'restartRequired': ['hdrCapture'],
+              'restartRequired':
+                  backend == 'screen' ? ['hdrCapture'] : <String>[],
             },
           _ => null,
         };
@@ -309,7 +478,9 @@ void main() {
       expect(start.arguments, containsPair('hdrCapture', false));
       expect(find.text('Sync starting'), findsOneWidget);
 
-      for (final label in ['Regions', 'HDR-aware capture (Android 14+)']) {
+      for (final label in (backend == 'screen'
+          ? ['Regions', 'HDR-aware capture (Android 14+)']
+          : ['Cinema'])) {
         final control = find.text(label);
         await tester.ensureVisible(control);
         await tester.tap(control);
@@ -329,11 +500,17 @@ void main() {
         );
         await tester.pumpAndSettle();
       }
-      expect(updates.single.arguments, containsPair('mode', 'zones'));
-      expect(updates.single.arguments, containsPair('hdrCapture', true));
+      expect(updates.single.arguments,
+          containsPair('mode', backend == 'screen' ? 'zones' : 'single'));
+      expect(updates.single.arguments,
+          containsPair('hdrCapture', backend == 'screen'));
+      if (backend == 'usb') {
+        expect(updates.single.arguments, containsPair('syncProfile', 'cinema'));
+      }
       expect(updates.single.arguments,
           containsPair('sessionId', start.arguments['sessionId']));
-      expect(find.text('Restart needed'), findsOneWidget);
+      expect(find.text('Restart needed'),
+          backend == 'screen' ? findsOneWidget : findsNothing);
     });
   }
 

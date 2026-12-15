@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Draws a 3px primary outline while any descendant holds focus, and scrolls
-/// the focused control into view. Used around tiles/dropdowns whose own
+/// Draws a 3px primary outline while any descendant holds focus, without moving
+/// the scroll position. Used around tiles/dropdowns whose own
 /// widgets only show a faint highlight.
 class FocusRing extends StatefulWidget {
   const FocusRing({super.key, required this.child, this.radius = 12});
@@ -44,16 +44,6 @@ class _FocusRingState extends State<FocusRing> {
       onFocusChange: (focused) {
         if (!mounted) return;
         setState(() => _focused = focused);
-        // Touch/mouse focus must not scroll or move anything under the
-        // finger; only keyboard / D-pad focus scrolls into view.
-        if (focused && _isKeyboardMode()) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _focused) {
-              Scrollable.ensureVisible(context,
-                  alignment: 0.5, duration: const Duration(milliseconds: 120));
-            }
-          });
-        }
       },
       child: DecoratedBox(
         position: DecorationPosition.foreground,

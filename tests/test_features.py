@@ -784,7 +784,7 @@ def test_build_optimized_capture_config_uses_persisted_screen_settings():
     assert config.active_regions == ("left", "right")
 
 
-def test_build_optimized_capture_config_tunes_single_auto_for_cinematic_sync():
+def test_single_auto_honors_explicit_controls_without_overriding_them():
     class Settings:
         mode = "single"
         monitor = 1
@@ -806,12 +806,12 @@ def test_build_optimized_capture_config_tunes_single_auto_for_cinematic_sync():
     config = build_optimized_capture_config(Settings(), ())
 
     assert config.mode == "single"
-    assert config.sample_size >= 60
-    assert config.smoothing <= 0.18
-    assert config.color_boost <= 1.14
-    assert config.min_color_delta <= 6
-    assert config.max_fps >= 26
-    assert config.min_fps >= 14
+    assert config.sample_size == 48
+    assert config.smoothing == 0.3
+    assert config.color_boost == 1.25
+    assert config.min_color_delta == 10
+    assert config.max_fps == 24
+    assert config.min_fps == 8
 
 
 def test_gpu_capture_uses_selected_specific_monitor(monkeypatch):

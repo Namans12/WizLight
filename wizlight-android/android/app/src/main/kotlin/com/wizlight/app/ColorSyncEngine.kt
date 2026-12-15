@@ -364,6 +364,18 @@ class ColorSyncEngine {
         lastSubmitAtMs = 0L
     }
 
+    /** Discard old hue, velocity and queued retries when projection loses the picture. */
+    fun suspendOutput() {
+        outputSender?.invalidate()
+        resetPerLampState()
+        previousMotionSample = null
+        prevLumaHist = null
+        motionHistory.clear()
+        lastTargetColors.clear()
+        refreshPolicy.clear()
+        currentFps = maxFps
+    }
+
     // ── Detection (shared by both front-ends) ───────────────────────────────────
     fun detectDeviceProfileFromBuild() {
         val manufacturer = Build.MANUFACTURER.lowercase()
@@ -724,8 +736,8 @@ class ColorSyncEngine {
             "minBrightness" to minBrightness,
             "deltaThreshold" to lastDeltaThreshold,
             "colorAlgorithm" to colorAlgorithm,
-            "sourceColorSpace" to sourceColorSpace,
-            "hdrToneMapping" to hdrToneMapping,
+            "sourceColorSpace" to if (capturedPixelsAreSrgb) "srgb" else sourceColorSpace,
+            "hdrToneMapping" to (hdrToneMapping && !capturedPixelsAreSrgb),
             "requestedColorSpace" to requestedColorSpace,
             "detectedDisplayGamut" to detectedDisplayGamut,
             "detectedHdrSupport" to detectedHdrSupport,

@@ -44,6 +44,19 @@ void drainDiscoveryPackets(
   }
 }
 
+@visibleForTesting
+String? verifiedMac(Map result) {
+  final value = result['mac'];
+  if (value is! String) return null;
+  final mac = value.toLowerCase().replaceAll(RegExp('[:-]'), '');
+  if (!RegExp(r'^[a-f0-9]{12}$').hasMatch(mac) ||
+      mac == '000000000000' ||
+      mac == 'ffffffffffff') {
+    return null;
+  }
+  return mac;
+}
+
 class WizBulbService {
   static const int wizPort = 38899;
 
@@ -88,11 +101,13 @@ class WizBulbService {
       const {'state': false}, (result) => result['success'] == true);
 
   Future<bool> _request(String ip, String method, Map<String, Object> params,
-      bool Function(Map result) succeeded) async {
+      bool Function(Map result) succeeded,
+      {bool verify = false}) async {
     if (!WizBulb.isValidIp(ip)) return false;
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     StreamSubscription<RawSocketEvent>? subscription;
     final reply = Completer<bool>();
+    Timer? retry;
     try {
       subscription = socket.listen((event) {
         if (event != RawSocketEvent.read || reply.isCompleted) return;
@@ -104,25 +119,50 @@ class WizBulbService {
         }
         try {
           final message = jsonDecode(utf8.decode(packet.data));
-          if (message is Map && message['result'] is Map) {
-            reply.complete(succeeded(message['result'] as Map));
+          if (message is! Map || message['result'] is! Map) return;
+          if (verify &&
+              (message['method'] != method || message['error'] != null)) {
+            return;
           }
+          final valid = succeeded(message['result'] as Map);
+          if (valid || !verify) reply.complete(valid);
         } catch (_) {/* Keep waiting for a valid response. */}
+      }, onError: (Object error) {
+        if (!reply.isCompleted) reply.complete(false);
       });
-      socket.send(utf8.encode(jsonEncode({'method': method, 'params': params})),
-          InternetAddress(ip), wizPort);
+      final payload =
+          utf8.encode(jsonEncode({'method': method, 'params': params}));
+      void send() => socket.send(payload, InternetAddress(ip), wizPort);
+      send();
+      if (verify) {
+        retry = Timer(const Duration(milliseconds: 700), () {
+          if (reply.isCompleted) return;
+          try {
+            send();
+          } on SocketException {
+            reply.complete(false);
+          }
+        });
+      }
       return await reply.future
           .timeout(const Duration(seconds: 2), onTimeout: () => false);
     } finally {
+      retry?.cancel();
       await subscription?.cancel();
       socket.close();
     }
   }
 
-  WizBulb fromManualIp(String ip, {int index = 1}) {
-    if (!WizBulb.isValidIp(ip)) {
-      throw const FormatException('Enter a valid local IPv4 address');
+  /// Read identity without changing power, color or brightness.
+  Future<WizBulb?> verifyIp(String ip, {int index = 1}) async {
+    if (InternetAddress.tryParse(ip.trim())?.type != InternetAddressType.IPv4) {
+      return null;
     }
-    return WizBulb(ip: ip.trim(), name: 'Bulb $index');
+    String? mac;
+    final ok = await _request(ip.trim(), 'getSystemConfig', const {}, (result) {
+      mac = verifiedMac(result);
+      return mac != null;
+    }, verify: true);
+    return ok ? WizBulb(ip: ip.trim(), name: 'Bulb $index', mac: mac) : null;
   }
 }

@@ -70,6 +70,18 @@ def monkeypatch_module():
     mp.undo()
 
 
+def test_empty_config_opens_setup(gui):
+    assert gui._current_view == "bulbs"
+    assert gui.continue_button.cget("state") == "disabled"
+    assert gui.discover_button.cget("state") == "normal"
+    gui._prebuild_next_page()
+    gui.root.after_cancel(gui._prebuild_after_id)
+    gui._prebuild_after_id = None
+    gui.root.update()
+    assert gui._view_frames["sync"]._parent_frame.winfo_ismapped()
+    assert gui._view_host.winfo_children()[-1] == gui._view_frames["bulbs"]._parent_frame
+
+
 def test_zone_layout_persists_to_config(gui):
     gui.config.bulbs = [
         BulbConfig(ip="10.0.0.1", name="Left Lamp"),
@@ -127,7 +139,7 @@ def test_mixing_model_toggle_persists_to_config(gui):
     """The Color Mixing toggle must reach ScreenSyncConfig.mixing_model."""
 
     assert gui.config.screen_sync.mixing_model == "heuristic"
-    gui.mixing_model_value.set("Physical (experimental)")
+    gui.mixing_model_value.set("Physical")
     gui._save_screen_sync_settings()
     assert gui.config.screen_sync.mixing_model == "physical"
 
@@ -142,7 +154,7 @@ def test_mixing_model_hint_updates_on_toggle(gui):
     assert "proven default" in gui.mixing_model_hint.cget("text")
     assert gui.physical_color_trim_checkbox.cget("state") == "disabled"
 
-    gui.mixing_model_value.set("Physical (experimental)")
+    gui.mixing_model_value.set("Physical")
     gui._on_mixing_model_change()
     assert "Not proven better" in gui.mixing_model_hint.cget("text")
     assert gui.physical_color_trim_checkbox.cget("state") == "normal"
@@ -170,24 +182,45 @@ def test_desktop_navigation_keeps_primary_action_and_status_visible(gui, size):
 
 
 
-def test_picture_settings_jump_scrolls_to_controls(gui):
-    gui._scroll_to_sync_settings()
-    gui.root.update()
-    assert gui._current_view == "sync"
-    assert gui._controls_frame._parent_canvas.yview()[0] > 0
-    assert gui._sync_settings_card.winfo_rooty() < gui.status_label.winfo_rooty()
-    gui._controls_frame._parent_canvas.yview_moveto(0)
-
-
-def test_live_details_expand_and_collapse_without_hiding_controls(gui):
+def test_sync_sections_keep_controls_and_start_in_view(gui):
     gui._switch_view("sync")
-    gui.root.update()
-    assert not gui._live_details.winfo_ismapped()
-    gui._live_details_button.invoke()
-    gui.root.update()
-    assert gui._live_details.winfo_ismapped()
-    assert gui.sync_primary_button.winfo_viewable()
-    gui._live_details_button.invoke()
-    gui.root.update()
-    assert not gui._live_details.winfo_ismapped()
-    assert gui.sync_primary_button.winfo_viewable()
+    gui.root.geometry("860x580")
+    original = gui.smoothing_slider
+    for section in ("Picture", "Zones", "Color & capture", "Live details", "Overview", "Picture"):
+        gui._show_sync_section(section)
+        gui.root.update()
+        assert gui._sync_sections[section].winfo_ismapped()
+        assert sum(frame.winfo_ismapped() for frame in gui._sync_sections.values()) == 1
+        assert gui._live_details_open == (section == "Live details")
+        gui._view_frames["sync"]._parent_canvas.yview_moveto(1)
+        gui.root.update()
+        assert gui.sync_primary_button.winfo_rooty() > gui.root.winfo_rooty()
+        assert gui._sync_tabs.winfo_rooty() < gui.status_label.winfo_rooty()
+        assert gui.smoothing_slider is original
+
+
+def test_first_launch_checks_bulbs_before_continue(gui, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    gui._switch_view("bulbs")
+    monkeypatch.setattr(gui._dashboard, "refresh_status", Mock())
+    gui._update_bulb_status()
+    assert gui.continue_button.cget("state") == "disabled"
+    gui.config.bulbs = [BulbConfig(ip="192.0.2.1", name="Desk")]
+    gui._update_bulb_status()
+    assert "Checking" in gui.bulb_info.cget("text")
+    bulbs = gui._dashboard._bulbs
+    gui._dashboard._apply_state(list(bulbs), bulbs[0], None)
+    assert "Checking" in gui.bulb_info.cget("text")
+    gui._dashboard._apply_state(bulbs, bulbs[0], None)
+    assert "No bulbs replied" in gui.bulb_info.cget("text")
+    assert gui.continue_button.cget("state") == "disabled"
+    state = SimpleNamespace(is_on=False, brightness=0, color_temp=None, rgb=None)
+    gui._dashboard._apply_state(bulbs, bulbs[0], state)
+    assert "1 of 1 connected" in gui.bulb_info.cget("text")
+    gui._dashboard.set_screen_sync_enabled("192.0.2.1", False)
+    assert gui.continue_button.cget("state") == "disabled"
+    gui._dashboard.set_screen_sync_enabled("192.0.2.1", True)
+    gui.continue_button.invoke()
+    assert gui._current_view == "sync"

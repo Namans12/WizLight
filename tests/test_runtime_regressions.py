@@ -329,7 +329,7 @@ def test_brightness_change_updates_steady_zone_when_other_zone_changes_hue(monke
         if len(updates) == 2:
             engine._running = False
 
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", extract)
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)
@@ -355,7 +355,7 @@ def test_sync_retries_steady_color_after_sender_callback_fails(monkeypatch):
 
     engine = OptimizedScreenSync(send, OptimizedCaptureConfig(
         use_gpu=False, parallel_regions=False, adaptive_fps=False))
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", lambda frame: {"all": (255, 0, 0)})
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)
@@ -403,7 +403,7 @@ def test_predictor_history_tracks_scene_targets_not_smoothed_lamp_output(monkeyp
             engine._running = False
         return {"all": target}
 
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", extract)
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)
@@ -426,7 +426,7 @@ def test_sync_refreshes_unchanged_scene_after_udp_delivery_may_be_lost(monkeypat
 
     engine = OptimizedScreenSync(send, OptimizedCaptureConfig(
         use_gpu=False, parallel_regions=False, adaptive_fps=False))
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", lambda frame: {"all": (255, 0, 0)})
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "perf_counter", lambda: clock[0])
@@ -455,7 +455,7 @@ def test_steady_zone_refreshes_while_another_zone_keeps_changing(monkeypatch):
         mode="zones", active_regions=("left", "right"), use_gpu=False,
         parallel_regions=False, adaptive_fps=False, predictive_smoothing=False,
         smoothing=0.05))
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", extract)
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "perf_counter", lambda: clock[0])
@@ -513,7 +513,7 @@ def test_missing_zone_keeps_last_color_until_it_can_be_processed(monkeypatch):
     engine = OptimizedScreenSync(send, OptimizedCaptureConfig(
         mode="zones", active_regions=("left", "right"), parallel_regions=False,
         adaptive_fps=False, predictive_smoothing=False, smoothing=0.05))
-    monkeypatch.setattr(engine, "_capture_frame", lambda: np.zeros((8, 8, 3), dtype=np.uint8))
+    monkeypatch.setattr(engine, "_capture_frame", lambda: np.full((8, 8, 3), 128, dtype=np.uint8))
     monkeypatch.setattr(engine, "_extract_colors", lambda frame: next(frames))
     monkeypatch.setattr(engine._motion_detector, "update", lambda frame: 0.0)
     monkeypatch.setattr(sync_module.time, "sleep", lambda duration: None)

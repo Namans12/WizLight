@@ -33,3 +33,35 @@ def test_new_colour_interrupts_repeats_of_an_old_colour(monkeypatch):
     finally:
         sender.stop()
     assert socket.packets[:2] == [b"old", b"new"]
+
+
+def test_hold_interrupts_burst_and_link_retry(monkeypatch):
+    packets = []
+    sent = threading.Event()
+    repeated = threading.Event()
+
+    class Socket:
+        def send(self, packet):
+            packets.append(packet)
+            if len(packets) > 1:
+                repeated.set()
+            sent.set()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(udp.BulbUDPSocket, "_connect", lambda self: Socket())
+    monkeypatch.setattr(udp, "_BURST_GAP", 0.1)
+    monkeypatch.setattr(udp, "_SETTLED_RETRY_DELAYS", (0.01,))
+    sender = udp.BulbUDPSocket("synthetic", max_send_hz=1000)
+    try:
+        sender.send(b"old")
+        assert sent.wait(2)
+        sender.invalidate()
+        assert not sender.resend_if_latest(b"old")
+        assert not repeated.wait(0.3)
+        sender.send(b"new")
+        assert repeated.wait(2)
+        assert packets[:2] == [b"old", b"new"]
+    finally:
+        sender.stop()

@@ -8,6 +8,8 @@ from typing import Callable, Dict, List, Optional
 import customtkinter as ctk
 
 from ...core.bulb_controller import BulbController
+from ...core.device_identity import mac_identity
+from ...features.bulb_recovery import fetch_fresh_identity
 
 
 @dataclass
@@ -19,8 +21,9 @@ class BulbInfo:
     brightness: int = 0
     color: Optional[tuple[int, int, int]] = None
     color_temp: Optional[int] = None
-    reachable: bool = True
+    reachable: Optional[bool] = None
     screen_sync_enabled: bool = True
+    mac: Optional[str] = None
 
 
 class BulbCard(ctk.CTkFrame):
@@ -56,7 +59,7 @@ class BulbCard(ctk.CTkFrame):
     
     def _build_ui(self):
         # Main container with padding
-        self.configure(fg_color=("gray90", "gray17"))
+        self.configure(fg_color="#1B1F37")
         
         # Top row: status indicator + name
         top_row = ctk.CTkFrame(self, fg_color="transparent")
@@ -169,7 +172,7 @@ class BulbCard(ctk.CTkFrame):
         if not self.bulb.reachable:
             self._power_indicator.configure(fg_color="gray")
             self._toggle_btn.configure(text="?", fg_color="gray", state="disabled")
-            self._status_label.configure(text="Unreachable")
+            self._status_label.configure(text="Checking…" if self.bulb.reachable is None else "No reply")
             self._color_preview.configure(fg_color="gray40")
             self._brightness_bar.place(relwidth=0)
             return
@@ -253,8 +256,10 @@ class BulbCard(ctk.CTkFrame):
     def update_bulb(self, bulb: BulbInfo):
         """Update with new bulb info."""
         self.bulb = bulb
-        self._name_label.configure(text=bulb.name)
-        self._ip_label.configure(text=bulb.ip)
+        if self._name_label.cget("text") != bulb.name:
+            self._name_label.configure(text=bulb.name)
+        if self._ip_label.cget("text") != bulb.ip:
+            self._ip_label.configure(text=bulb.ip)
         self._update_state()
 
 
@@ -270,6 +275,7 @@ class BulbDashboard(ctk.CTkFrame):
         controller: BulbController,
         run_async: Callable,
         on_bulb_select: Optional[Callable[[str], None]] = None,
+        on_status_change: Optional[Callable[[List[BulbInfo]], None]] = None,
         on_screen_sync_change: Optional[Callable[[str, bool], None]] = None,
         before_power_off: Optional[Callable[[str], Optional[Future]]] = None,
     ):
@@ -277,6 +283,8 @@ class BulbDashboard(ctk.CTkFrame):
         self.controller = controller
         self._run_async = run_async
         self.on_bulb_select = on_bulb_select
+        self.on_status_change = on_status_change
+        self._polling = None
         self.on_screen_sync_change = on_screen_sync_change
         self.before_power_off = before_power_off
         
@@ -295,7 +303,7 @@ class BulbDashboard(ctk.CTkFrame):
         
         ctk.CTkLabel(
             header,
-            text="Bulb Dashboard",
+            text="Your lights",
             font=("Segoe UI", 16, "bold")
         ).pack(side="left")
         
@@ -327,8 +335,8 @@ class BulbDashboard(ctk.CTkFrame):
     
     def set_bulbs(self, bulbs: List[BulbInfo]):
         """Update the dashboard with new bulb list."""
-        old_identity = [(bulb.ip, bulb.name) for bulb in self._bulbs]
-        new_identity = [(bulb.ip, bulb.name) for bulb in bulbs]
+        old_identity = [(bulb.ip, bulb.name, bulb.mac) for bulb in self._bulbs]
+        new_identity = [(bulb.ip, bulb.name, bulb.mac) for bulb in bulbs]
         if old_identity != new_identity:
             self._bulbs = bulbs
             self._rebuild_cards()
@@ -340,6 +348,8 @@ class BulbDashboard(ctk.CTkFrame):
                 if current.screen_sync_enabled != updated.screen_sync_enabled:
                     self.set_screen_sync_enabled(current.ip, updated.screen_sync_enabled)
         
+        if getattr(self, "on_status_change", None):
+            self.on_status_change(self._bulbs)
         if self._auto_refresh:
             self.refresh_status()
     
@@ -385,6 +395,8 @@ class BulbDashboard(ctk.CTkFrame):
         if card:
             card.bulb.screen_sync_enabled = enabled
             card.set_screen_sync_enabled(enabled)
+            if self.on_status_change:
+                self.on_status_change(self._bulbs)
 
     def _toggle_bulb(self, ip: str, turn_on: bool):
         """Set a specific bulb's power to the opposite of its displayed state."""
@@ -417,32 +429,50 @@ class BulbDashboard(ctk.CTkFrame):
     
     def refresh_status(self):
         """Refresh status of all bulbs."""
-        if not self._bulbs:
+        bulbs = self._bulbs
+        if not bulbs or self._polling is bulbs:
             return
-        
+        self._polling = bulbs
+
+        async def read(bulb):
+            state = None
+            try:
+                # Do not show a device at a reassigned IP as our saved light.
+                expected = mac_identity(bulb.mac)
+                if not expected or await fetch_fresh_identity(self.controller, bulb.ip) == expected:
+                    state = await asyncio.wait_for(self.controller.get_state(bulb.ip), timeout=1.8)
+            except Exception:
+                pass
+            # Let a fast light become usable while slower neighbours time out.
+            self.after(0, self._apply_state, bulbs, bulb, state)
+
         async def fetch_states():
-            for bulb in self._bulbs:
-                try:
-                    state = await self.controller.get_state(bulb.ip)
-                    bulb.is_on = state.is_on
-                    bulb.brightness = state.brightness or 0
-                    bulb.color = state.rgb
-                    bulb.color_temp = state.color_temp
-                    bulb.reachable = True
-                except Exception:
-                    bulb.reachable = False
-                
-                # Update card on main thread
-                if bulb.ip in self._cards:
-                    card = self._cards[bulb.ip]
-                    card.after(0, lambda b=bulb, c=card: c.update_bulb(b))
-        
+            await asyncio.gather(*(read(bulb) for bulb in bulbs))
+            self.after(0, self._finish_refresh, bulbs)
+
         self._run_async(fetch_states())
-        
-        # Schedule next refresh
         if self._auto_refresh and self._refresh_id is None:
             self._schedule_refresh()
-    
+
+    def _finish_refresh(self, bulbs):
+        if self._polling is bulbs:
+            self._polling = None
+
+    def _apply_state(self, bulbs, bulb, state):
+        if self._bulbs is not bulbs:
+            return
+        before = (bulb.reachable, bulb.is_on, bulb.brightness, bulb.color, bulb.color_temp)
+        bulb.reachable = state is not None
+        if state is not None:
+            bulb.is_on = state.is_on
+            bulb.brightness = state.brightness or 0
+            bulb.color = state.rgb
+            bulb.color_temp = state.color_temp
+        if before != (bulb.reachable, bulb.is_on, bulb.brightness, bulb.color, bulb.color_temp):
+            self._cards[bulb.ip].update_bulb(bulb)
+            if self.on_status_change:
+                self.on_status_change(bulbs)
+
     def _schedule_refresh(self):
         """Schedule the next auto-refresh."""
         if self._refresh_id:

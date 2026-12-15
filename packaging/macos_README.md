@@ -1,8 +1,10 @@
 # WizLight — macOS build
 
 This directory contains the macOS-specific PyInstaller spec and build script.
-Building must be done **on macOS** — PyInstaller bundles the running platform's
-Python runtime, so cross-compiling from Windows or Linux does not work.
+The production workflow and Qt preview both target **Apple Silicon only**.
+Use an Apple Silicon Mac with native ARM64 Python. PyInstaller bundles the
+running Python runtime. Check that `python3 -c "import platform; print(platform.machine())"`
+prints `arm64` before building.
 
 ## Prerequisites
 
@@ -32,6 +34,9 @@ Outputs:
 * `dist/WizLight.app` — Cocoa app bundle, drag-installable.
 * `dist/WizLight-<version>-macOS.dmg` — installer disk image (only if `create-dmg`
   is on `PATH`).
+
+The release workflow checks the architecture of the packaged executable,
+then names the uploaded image `WizLight-<version>-macOS-arm64.dmg`.
 
 ## Codesigning & notarisation
 

@@ -1,0 +1,91 @@
+name: Qt Mac preview
+
+on:
+  push:
+    branches: [codex/qt-mac-preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qt-mac-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: Qt preview (Apple Silicon)
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      WIZ_QT_PREVIEW: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install Qt and desktop dependencies
+        run: python -m pip install -r requirements-dev.txt PySide6==6.9.1
+      - name: Check UI, lamp command parity and capture holds
+        run: |
+          python -c 'import PySide6, customtkinter'
+          python -m pytest -q tests/test_qt_preview.py tests/test_desktop_sync_parity.py tests/test_capture_hold.py
+      - name: Freeze Qt application
+        run: python -m PyInstaller packaging/WizLight.macos.spec
+      - name: Validate native bundle and launch offline
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: |
+          app=dist/WizLight-Qt.app
+          lipo "$app/Contents/MacOS/WizLight-Qt" -verify_arch arm64
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --verify --deep --strict "$app"
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          import time
+
+          started = time.monotonic()
+          exe = 'dist/WizLight-Qt.app/Contents/MacOS/WizLight-Qt'
+          with subprocess.Popen([exe, '--smoke-test']) as app:
+              try:
+                  app.wait(timeout=25)
+              except subprocess.TimeoutExpired:
+                  print('Cold launch exceeded 25s, sampling the preview process', flush=True)
+                  try:
+                      subprocess.run(['sample', str(app.pid), '2', '-file', 'preview-stack.txt'], timeout=12)
+                      stack = Path('preview-stack.txt')
+                      if stack.exists():
+                          print(stack.read_text(errors='replace')[:7000], flush=True)
+                      app.wait(timeout=30)
+                  finally:
+                      if app.poll() is None:
+                          app.kill()
+              print(f'Packaged startup check took {time.monotonic() - started:.1f}s')
+              if app.returncode:
+                  raise SystemExit(app.returncode)
+          PY
+      - name: Create test disk image
+        run: |
+          mkdir staging
+          ditto dist/WizLight-Qt.app staging/WizLight-Qt.app
+          ln -s /Applications staging/Applications
+          image="WizLight-Qt-arm64.dmg"
+          hdiutil create -volname "WizLight Qt Preview" -srcfolder staging -format UDZO "$image"
+          hdiutil verify "$image"
+          shasum -a 256 "$image" > "$image.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WizLight-Qt-macOS-arm64
+          path: |
+            WizLight-Qt-arm64.dmg
+            WizLight-Qt-arm64.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

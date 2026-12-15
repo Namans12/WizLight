@@ -13,6 +13,7 @@ from tkinter import filedialog
 from typing import Optional
 
 import customtkinter as ctk
+from PIL import Image
 
 from .. import __version__
 from ..core.async_runtime import BackgroundAsyncLoop
@@ -31,8 +32,7 @@ from ..features.screen_sync import (
 )
 from ..features.screen_sync_v2 import OptimizedScreenSync, build_optimized_capture_config
 from ..features.fast_udp_sender import FastBulbSenderPool
-from ..features.sync_transport import ScreenSyncTransport, brightness_for_bulbs
-from ..features.sync_preflight import prepare_screen_sync_mapping
+from ..features.sync_transport import ScreenSyncTransport, brightness_for_bulbs, prepare_screen_sync_mapping
 
 # Import new components
 from .components.animations import AnimationMixin
@@ -46,6 +46,21 @@ from .ctk_compat import install_customtkinter_dropdown_destroy_patch
 install_customtkinter_dropdown_destroy_patch()
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+# Keep native Tk widgets consistent with the desktop shell and Android palette.
+_theme = ctk.ThemeManager.theme
+_theme["CTkButton"].update(fg_color="#6954D9", hover_color="#5944C3", border_color="#65719A",
+                            text_color_disabled="#ABB3CE", corner_radius=9)
+_theme["CTkSegmentedButton"].update(fg_color="#2A304E", unselected_color="#2A304E",
+                                    unselected_hover_color="#393F61", selected_color="#5948B5",
+                                    selected_hover_color="#6954D9")
+_theme["CTkOptionMenu"].update(fg_color="#303655", button_color="#433984", button_hover_color="#5948B5")
+_theme["CTkEntry"].update(fg_color="#101326", border_color="#414969", border_width=1,
+                          placeholder_text_color="#A9B3D1")
+_theme["CTkSlider"].update(fg_color="#353D60", progress_color="#9786FE", button_color="#B7AAFF",
+                           button_hover_color="#D5CAFF")
+_theme["CTkCheckBox"].update(fg_color="#6954D9", hover_color="#5948B5", border_color="#6B7493")
+_theme["CTkSwitch"].update(progress_color="#6954D9", fg_color="#414969")
+_theme["CTkScrollbar"].update(button_color="#454D6E", button_hover_color="#727FA9")
 
 UNASSIGNED_REGION = "(Unassigned)"
 # Keep-awake link health: a bulb silent this long triggers the address poll
@@ -71,9 +86,9 @@ class WizLightModernGUI(AnimationMixin):
         color = widget.cget("fg_color")
         return color if color != "transparent" else ("gray92", "gray14")
 
-    def __init__(self):
+    def __init__(self, config: Optional[Config] = None):
         AnimationMixin.__init__(self)
-        self.config = Config.load()
+        self.config = config if config is not None else Config.load()
         self.controller = BulbController()
         self.screen_sync: Optional[OptimizedScreenSync] = None
         self._screen_sync_transport: Optional[ScreenSyncTransport] = None
@@ -109,7 +124,7 @@ class WizLightModernGUI(AnimationMixin):
 
         self.root = ctk.CTk()
         self.root.title("WizLight")
-        self.root.configure(fg_color="#0D1422")
+        self.root.configure(fg_color="#0E1020")
         scale = self.root._get_window_scaling()
         width = min(1080, int((self.root.winfo_screenwidth() - 80) / scale))
         height = min(780, int((self.root.winfo_screenheight() - 100) / scale))
@@ -151,8 +166,8 @@ class WizLightModernGUI(AnimationMixin):
         return [bulb.ip for bulb in self.config.bulbs]
 
     def _card(self, parent, title: str, subtitle: str | None = None):
-        card = ctk.CTkFrame(parent, corner_radius=14, fg_color="#192638",
-                            border_width=1, border_color="#2B3A52")
+        card = ctk.CTkFrame(parent, corner_radius=14, fg_color="#1B1F37",
+                            border_width=1, border_color="#333958")
         card.pack(fill="x", pady=(0, 12))
         header = ctk.CTkFrame(card, fg_color=self._surface_color(card))
         header.pack(fill="x", padx=14, pady=(14, 8))
@@ -195,7 +210,7 @@ class WizLightModernGUI(AnimationMixin):
 
     def _metric_tile(self, parent, key: str, label: str, value: str = "-"):
         tile = ctk.CTkFrame(parent, corner_radius=10, border_width=1,
-                            fg_color="#111D2E", border_color="#2B3A52")
+                            fg_color="#171A31", border_color="#333958")
         ctk.CTkLabel(tile, text=label, text_color=("gray35", "gray70"), font=("Segoe UI", 11)).pack(
             anchor="w", padx=10, pady=(8, 0)
         )
@@ -219,33 +234,35 @@ class WizLightModernGUI(AnimationMixin):
     def _build_ui(self):
         self._main_container = ctk.CTkFrame(self.root, fg_color="transparent")
         self._main_container.pack(fill="both", expand=True, padx=16, pady=16)
-        sidebar = ctk.CTkFrame(self._main_container, width=164, corner_radius=14,
-                              fg_color="#111D2E")
+        sidebar = ctk.CTkFrame(self._main_container, width=184, corner_radius=14,
+                              fg_color="#171A31")
         sidebar.pack(side="left", fill="y", padx=(0, 16))
         sidebar.pack_propagate(False)
-        ctk.CTkLabel(sidebar, text="WizLight", font=("Segoe UI", 25, "bold")).pack(
-            anchor="w", padx=16, pady=(24, 0))
-        ctk.CTkLabel(sidebar, text="Light, in sync.", text_color="#91A4BF").pack(
-            anchor="w", padx=16, pady=(2, 28))
+        mark = self._asset_path("packaging", "assets", "wizlight_icon.png")
+        logo = ctk.CTkImage(Image.open(mark), size=(32, 32)) if mark.exists() else None
+        ctk.CTkLabel(sidebar, text="WizLight", font=("Segoe UI", 21, "bold"),
+                     image=logo, compound="left", padx=8).pack(anchor="w", padx=10, pady=(24, 30))
         self._page_labels = {
-            "sync": ("Screen sync", "Set the mood, then let your screen lead."),
-            "lights": ("Light controls", "Color, brightness and presets for your room."),
-            "bulbs": ("Your bulbs", "Connect and manage lights on your local network."),
-            "tools": ("Tools & help", "Setup guides and diagnostics when you need them."),
+            "sync": ("Screen sync", "Choose a display and how your lights follow it."),
+            "lights": ("Light controls", "Adjust all connected bulbs together."),
+            "bulbs": ("Bulb setup", "Connect your WiZ bulbs and choose which ones follow the screen."),
+            "tools": ("Tools & help", "Display selection, setup guides and diagnostics."),
         }
         self._view_buttons = {}
         for index, (view, (label, _)) in enumerate(self._page_labels.items(), start=1):
             button = ctk.CTkButton(
                 sidebar, text=label, height=46, anchor="w", corner_radius=10,
-                font=("Segoe UI", 13), fg_color="transparent", hover_color="#263C58",
-                text_color="#A5B7CF",
+                font=("Segoe UI", 14, "bold"), fg_color="transparent", hover_color="#303655",
+                text_color="#B8BEDB",
                 command=lambda name=view: self._switch_view(name),
             )
             button.pack(fill="x", padx=10, pady=4)
             self._view_buttons[view] = button
-            self.root.bind(f"<Control-Key-{index}>",
+            modifier = "Command" if sys.platform == "darwin" else "Control"
+            self.root.bind(f"<{modifier}-Key-{index}>",
                            lambda event, name=view: self._switch_view(name))
-        ctk.CTkLabel(sidebar, text="Local control\nCtrl + 1–4 to navigate", justify="left",
+        shortcut = "⌘" if sys.platform == "darwin" else "Ctrl"
+        ctk.CTkLabel(sidebar, text=f"Local control\n{shortcut} + 1–4 to navigate", justify="left",
                      text_color="#91A4BF", font=("Segoe UI", 11)).pack(
                          side="bottom", anchor="w", padx=16, pady=20)
         if is_tray_available():
@@ -260,8 +277,8 @@ class WizLightModernGUI(AnimationMixin):
         ctk.CTkLabel(workspace, textvariable=self._page_title_var,
                      font=("Segoe UI", 25, "bold")).pack(anchor="w", pady=(4, 0))
         ctk.CTkLabel(workspace, textvariable=self._page_subtitle_var,
-                     text_color="#A5B7CF").pack(anchor="w", pady=(0, 16))
-        status_bar = ctk.CTkFrame(workspace, corner_radius=12, fg_color="#111D2E")
+                     text_color="#B8BEDB").pack(anchor="w", pady=(0, 8))
+        status_bar = ctk.CTkFrame(workspace, corner_radius=12, fg_color="#171A31")
         status_bar.pack(side="bottom", fill="x", pady=(12, 0))
         self.status_indicator = ctk.CTkFrame(
             status_bar, width=12, height=12, corner_radius=6, fg_color="#5F6368"
@@ -275,28 +292,26 @@ class WizLightModernGUI(AnimationMixin):
         self.header_bulbs_var = ctk.StringVar(value="Bulbs: 0")
         self.header_monitor_var = ctk.StringVar(value="Monitor: -")
         self.header_runtime_var = ctk.StringVar(value="Sync: idle")
-        summary_row = ctk.CTkFrame(workspace, fg_color="transparent")
-        summary_row.pack(fill="x", pady=(0, 10))
+        summary_row = ctk.CTkFrame(sidebar, fg_color="transparent")
+        summary_row.pack(side="bottom", fill="x", padx=12, pady=8)
         for variable in (self.header_bulbs_var, self.header_monitor_var, self.header_runtime_var):
-            badge = ctk.CTkFrame(summary_row, fg_color="#18283D", corner_radius=9)
-            badge.pack(side="left", padx=(0, 8))
+            badge = ctk.CTkFrame(summary_row, fg_color="#202641", corner_radius=9)
+            badge.pack(fill="x", pady=2)
             ctk.CTkLabel(
                 badge, textvariable=variable, text_color="#CBD9EA",
-                font=("Segoe UI", 11), height=28,
-            ).pack(padx=10)
+                font=("Segoe UI", 11), height=26, wraplength=140, justify="left", anchor="w",
+            ).pack(fill="x", padx=10)
 
         self._view_host = ctk.CTkFrame(workspace, fg_color="transparent")
         self._view_host.pack(fill="both", expand=True)
         self._view_host.grid_rowconfigure(0, weight=1)
         self._view_host.grid_columnconfigure(0, weight=1)
-        # Only the Screen sync page is built at startup. The other pages are
-        # built on first visit (or in the background after the first paint)
-        # by _ensure_page, so anything touching their widgets must tolerate
-        # them not existing yet.
+        # Sync settings also back tray actions. The first visible page depends
+        # on whether setup is complete.
         self._view_frames: dict[str, ctk.CTkFrame] = {}
         self._current_view = ""
-        self._controls_frame = self._ensure_page("sync")
-        self._switch_view("sync")
+        self._ensure_page("sync")
+        self._switch_view("sync" if self.config.bulbs else "bulbs")
 
     _PAGE_BUILDERS = {
         "sync": "_build_controls_view",
@@ -310,7 +325,7 @@ class WizLightModernGUI(AnimationMixin):
         frame = self._view_frames.get(view)
         if frame is not None:
             return frame
-        frame = SmoothScrollableFrame(self._view_host, fg_color="#0D1422")
+        frame = SmoothScrollableFrame(self._view_host, fg_color="#0E1020")
         self._view_frames[view] = frame
         try:
             getattr(self, self._PAGE_BUILDERS[view])()
@@ -328,28 +343,35 @@ class WizLightModernGUI(AnimationMixin):
         self._prebuild_after_id = None
         if self._closing:
             return
-        for view in ("lights", "tools", "bulbs"):
-            if view not in self._view_frames:
-                self._ensure_page(view)
+        for view in ("sync", "lights", "tools", "bulbs"):
+            existing = self._view_frames.get(view)
+            if existing is None or not existing._parent_frame.winfo_manager():
+                frame = self._ensure_page(view)
+                # Lay out the page below the active one, so the first visit
+                # doesn't have to size and map every descendant.
+                frame._parent_frame.lower(self._view_frames[self._current_view]._parent_frame)
+                frame.grid(row=0, column=0, sticky="nsew")
                 break
         else:
             if self._dashboard is not None and not self._dashboard.has_cards():
                 self._dashboard.prepare_cards(self._dashboard_bulbs())
             else:
                 return
-        self._prebuild_after_id = self.root.after(60, self._prebuild_next_page)
+        self._prebuild_after_id = self.root.after(80, self._prebuild_next_page)
     
     def _build_controls_view(self):
         """Build the Screen sync page."""
         sync = self._view_frames["sync"]
 
-        cockpit = self._card(sync, "Screen Sync", "Match your lights to movies, games and everyday screen content.")
-        action_row = ctk.CTkFrame(cockpit, fg_color=self._surface_color(cockpit))
-        action_row.pack(fill="x", padx=14, pady=(0, 12))
+        # The scroll frame reserves row zero for its optional header.
+        cockpit = ctk.CTkFrame(sync._parent_frame, fg_color="transparent")
+        cockpit.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=(0, 6))
+        action_row = ctk.CTkFrame(cockpit, fg_color="transparent")
+        action_row.pack(fill="x", pady=(0, 14))
         self.sync_primary_button = ctk.CTkButton(
             action_row,
-            text="Start Screen Sync",
-            height=42,
+            text="Start Screen Sync", fg_color="#6954D9", hover_color="#5944C3",
+            height=46, corner_radius=12,
             command=self._toggle_screen_sync_from_primary,
             font=("Segoe UI", 14, "bold"),
         )
@@ -367,21 +389,21 @@ class WizLightModernGUI(AnimationMixin):
         )
         self.clap_switch.pack(side="left")
 
-        ctk.CTkButton(
-            cockpit, text="Picture settings ↓", height=32, fg_color="transparent",
-            border_width=1, command=self._scroll_to_sync_settings,
-        ).pack(anchor="w", padx=14, pady=(0, 12))
-
-        self._live_details_open = False
-        self._live_details_button = ctk.CTkButton(
-            cockpit, text="Show live details  ▾", height=32, anchor="w",
-            fg_color="transparent", hover_color="#263C58",
-            command=self._toggle_live_details,
+        self._sync_tabs = ctk.CTkSegmentedButton(
+            cockpit, values=["Overview", "Picture", "Color & capture", "Zones", "Live details"],
+            height=36, corner_radius=9, command=self._show_sync_section,
+            fg_color="#202641", unselected_color="#202641", unselected_hover_color="#303655",
+            selected_color="#433984", selected_hover_color="#5445A1",
         )
-        self._live_details_button.pack(fill="x", padx=14, pady=(0, 8))
-        self._live_details = ctk.CTkFrame(cockpit, fg_color=self._surface_color(cockpit))
+        self._sync_tabs.pack(fill="x")
+        self._sync_sections = {}
+        for name in self._sync_tabs.cget("values"):
+            self._sync_sections[name] = ctk.CTkFrame(sync, fg_color="transparent")
+        self._sync_section = None
+        self._show_sync_section("Overview")
+        self._live_details = self._sync_sections["Live details"]
 
-        preview_grid = ctk.CTkFrame(self._live_details, fg_color=self._surface_color(cockpit))
+        preview_grid = ctk.CTkFrame(self._live_details, fg_color="transparent")
         preview_grid.pack(fill="x", padx=14, pady=(0, 12))
         preview_grid.columnconfigure((0, 1), weight=1, uniform="preview")
         self.sync_target_preview = self._color_panel(preview_grid, "Target", "RGB(-)")
@@ -390,7 +412,7 @@ class WizLightModernGUI(AnimationMixin):
         self.sync_output_preview.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
 
         self._sync_metric_vars: dict[str, ctk.StringVar] = {}
-        metric_grid = ctk.CTkFrame(self._live_details, fg_color=self._surface_color(cockpit))
+        metric_grid = ctk.CTkFrame(self._live_details, fg_color="transparent")
         metric_grid.pack(fill="x", padx=14, pady=(0, 12))
         for column in range(3):
             metric_grid.columnconfigure(column, weight=1, uniform="metric")
@@ -412,10 +434,11 @@ class WizLightModernGUI(AnimationMixin):
                 pady=4,
             )
 
-        settings = self._card(sync, "Picture settings", "Only the controls that matter while watching video.")
-        self._sync_settings_card = settings
+        overview = self._card(self._sync_sections["Overview"], "Display")
+        settings = self._card(self._sync_sections["Picture"], "Picture & response")
+        color = self._card(self._sync_sections["Color & capture"], "Color & capture")
         self.monitor_menu = ctk.CTkOptionMenu(
-            settings,
+            overview,
             values=[str(option["label"]) for option in self._monitor_options],
             command=self._queue_screen_sync_settings_save,
         )
@@ -428,9 +451,11 @@ class WizLightModernGUI(AnimationMixin):
             str(self._monitor_options[0]["label"]),
         )
         self.monitor_menu.set(selected_monitor)
+        self.monitor_menu.configure(height=36)
         self.monitor_menu.pack(fill="x", padx=14, pady=(0, 10))
 
-        self.fps_value = ctk.IntVar(value=self.config.screen_sync.max_fps)
+        self.fps_value = ctk.IntVar(value=self.config.screen_sync.max_fps
+                                    if self.config.screen_sync.adaptive_fps else self.config.screen_sync.fps)
         self.min_fps_value = ctk.IntVar(value=self.config.screen_sync.min_fps)
         self.smoothing_value = ctk.DoubleVar(value=self.config.screen_sync.smoothing)
         self.boost_value = ctk.DoubleVar(value=self.config.screen_sync.color_boost)
@@ -444,8 +469,8 @@ class WizLightModernGUI(AnimationMixin):
         self.color_source_labels = {
             "Auto (detect)": "auto",
             "Standard / sRGB": "srgb",
-            "Display P3 OLED": "display-p3",
-            "Rec.2020 HDR": "rec2020",
+            "Display P3": "display-p3",
+            "Rec.2020 gamut": "rec2020",
         }
         self.color_source_value = ctk.StringVar(
             value=next(
@@ -459,7 +484,7 @@ class WizLightModernGUI(AnimationMixin):
         )
         self.mixing_model_labels = {
             "Standard": "heuristic",
-            "Physical (experimental)": "physical",
+            "Physical": "physical",
         }
         self.mixing_model_value = ctk.StringVar(
             value=next(
@@ -523,72 +548,72 @@ class WizLightModernGUI(AnimationMixin):
             settings,
             "Responsiveness",
             f"{self.fps_value.get()} FPS",
-            12,
-            30,
+            4,
+            60,
             self._on_fps_change,
-            min(30, max(12, self.fps_value.get())),
-            18,
+            self.fps_value.get(),
+            56,
         )
         self.smoothing_label, self.smoothing_slider = self._slider_control(
             settings,
             "Smoothness",
             f"{self.smoothing_value.get():.2f}",
             0.05,
-            0.55,
+            0.85,
             self._on_smoothing_change,
-            min(0.55, self.smoothing_value.get()),
+            self.smoothing_value.get(),
         )
         self.boost_label, self.boost_slider = self._slider_control(
             settings,
             "Color Punch",
             f"{self.boost_value.get():.2f}x",
             1.0,
-            1.45,
+            2.0,
             self._on_boost_change,
-            min(1.45, self.boost_value.get()),
+            self.boost_value.get(),
         )
         self.min_brightness_label, self.min_brightness_slider = self._slider_control(
             settings,
             "Dark Scene Floor",
             str(self.min_brightness_value.get()),
-            0,
+            10,
             60,
             self._on_min_brightness_change,
-            min(60, self.min_brightness_value.get()),
-            60,
+            self.min_brightness_value.get(),
+            50,
         )
 
-        ctk.CTkLabel(settings, text="Color Source", anchor="w").pack(
+        ctk.CTkLabel(color, text="Color Source", anchor="w").pack(
             fill="x", padx=14, pady=(2, 4)
         )
         self.color_source_menu = ctk.CTkOptionMenu(
-            settings,
+            color,
             values=list(self.color_source_labels.keys()),
             variable=self.color_source_value,
             command=self._queue_screen_sync_settings_save,
         )
         self.color_source_menu.pack(fill="x", padx=14, pady=(0, 10))
 
-        ctk.CTkLabel(settings, text="Color Mixing", anchor="w").pack(
+        ctk.CTkLabel(color, text="Color Mixing", anchor="w").pack(
             fill="x", padx=14, pady=(2, 4)
         )
         self.mixing_model_menu = ctk.CTkSegmentedButton(
-            settings,
+            color,
             values=list(self.mixing_model_labels.keys()),
             variable=self.mixing_model_value,
             command=self._on_mixing_model_change,
         )
         self.mixing_model_menu.pack(fill="x", padx=14, pady=(0, 4))
         self.mixing_model_hint = ctk.CTkLabel(
-            settings,
+            color,
             text=self._mixing_model_hint_text(),
-            anchor="w",
+            anchor="w", wraplength=480, justify="left",
             font=ctk.CTkFont(size=11),
             text_color=("gray40", "gray60"),
         )
         self.mixing_model_hint.pack(fill="x", padx=14, pady=(0, 10))
         self.physical_color_trim_checkbox = ctk.CTkCheckBox(
-            settings,
+            color,
             text="Tune orange",
             variable=self.physical_color_trim_var,
             command=self._queue_screen_sync_settings_save,
@@ -596,37 +621,37 @@ class WizLightModernGUI(AnimationMixin):
         )
         self.physical_color_trim_checkbox.pack(anchor="w", padx=14, pady=(0, 10))
 
-        ctk.CTkLabel(settings, text="Sync Feel", anchor="w").pack(
+        ctk.CTkLabel(overview, text="Sync Feel", anchor="w").pack(
             fill="x", padx=14, pady=(2, 4)
         )
         self.sync_profile_menu = ctk.CTkSegmentedButton(
-            settings,
+            overview,
             values=list(self.sync_profile_labels.keys()),
             variable=self.sync_profile_value,
             command=self._queue_screen_sync_settings_save,
         )
         self.sync_profile_menu.pack(fill="x", padx=14, pady=(0, 10))
 
-        ctk.CTkLabel(settings, text="Brightness Mode", anchor="w").pack(
+        ctk.CTkLabel(overview, text="Brightness Mode", anchor="w").pack(
             fill="x", padx=14, pady=(2, 4)
         )
         self.brightness_mode_menu = ctk.CTkSegmentedButton(
-            settings,
+            overview,
             values=list(self.brightness_mode_labels.keys()),
             variable=self.brightness_mode_value,
             command=self._on_brightness_mode_change,
         )
         self.brightness_mode_menu.pack(fill="x", padx=14, pady=(0, 4))
         self.brightness_mode_hint = ctk.CTkLabel(
-            settings,
+            overview,
             text=self._brightness_mode_hint_text(),
-            anchor="w",
+            anchor="w", wraplength=480, justify="left",
             font=ctk.CTkFont(size=11),
             text_color=("gray40", "gray60"),
         )
         self.brightness_mode_hint.pack(fill="x", padx=14, pady=(0, 6))
         self.sync_brightness_label, self.sync_brightness_slider = self._slider_control(
-            settings,
+            overview,
             "Constant Brightness",
             f"{round(self.sync_brightness_value.get() / 255 * 100)}%",
             30,
@@ -636,14 +661,13 @@ class WizLightModernGUI(AnimationMixin):
         )
         self._update_sync_brightness_state()
 
-        flags = ctk.CTkFrame(settings, fg_color=self._surface_color(settings))
+        flags = ctk.CTkFrame(color, fg_color=self._surface_color(color))
         flags.pack(fill="x", padx=14, pady=(0, 10))
-        ctk.CTkCheckBox(
-            flags,
-            text="Fast GPU capture",
-            variable=self.use_gpu_var,
-            command=self._queue_screen_sync_settings_save,
-        ).pack(side="left", padx=(0, 10))
+        if sys.platform == "win32":
+            ctk.CTkCheckBox(
+                flags, text="Fast GPU capture", variable=self.use_gpu_var,
+                command=self._queue_screen_sync_settings_save,
+            ).pack(side="left", padx=(0, 10))
         # Keeps each bulb's Wi-Fi radio listening during sync so updates land
         # in milliseconds, and confirms delivery from the bulb's replies.
         ctk.CTkCheckBox(
@@ -653,15 +677,17 @@ class WizLightModernGUI(AnimationMixin):
             command=self._queue_screen_sync_settings_save,
         ).pack(side="left", padx=(0, 10))
 
-        ctk.CTkLabel(
-            flags,
-            text="Black bars ignored automatically",
-            text_color=("gray35", "gray70"),
+        ctk.CTkCheckBox(
+            flags, text="Ignore black bars", variable=self.ignore_letterbox_var,
+            command=self._queue_screen_sync_settings_save,
         ).pack(side="left")
-        self.ignore_letterbox_var.set(True)
+        for text, variable in (("Adaptive frame rate", self.adaptive_fps_var),
+                               ("Predictive smoothing", self.predictive_smoothing_var)):
+            ctk.CTkCheckBox(settings, text=text, variable=variable,
+                            command=self._queue_screen_sync_settings_save).pack(anchor="w", padx=14, pady=(0, 10))
 
         ctk.CTkButton(
-            settings,
+            color,
             text="What do these controls do?",
             command=self._show_control_guide,
             fg_color="transparent",
@@ -669,8 +695,8 @@ class WizLightModernGUI(AnimationMixin):
         ).pack(fill="x", padx=14, pady=(0, 14))
 
         zone_card = self._card(
-            sync,
-            "Zone Layout",
+            self._sync_sections["Zones"],
+            "Zone layout",
             "Split the screen left/right and drive two bulbs independently, or keep one ambient color for all bulbs.",
         )
         self.sync_mode_menu = ctk.CTkSegmentedButton(
@@ -693,12 +719,12 @@ class WizLightModernGUI(AnimationMixin):
 
         self.advanced_debug_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(
-            sync,
-            text="Advanced Debug",
+            self._live_details,
+            text="Advanced diagnostics",
             variable=self.advanced_debug_var,
             command=self._toggle_advanced_debug,
         ).pack(anchor="w", padx=4, pady=(0, 8))
-        self._build_screen_sync_debug(sync)
+        self._build_screen_sync_debug(self._live_details)
 
     def _build_lights_view(self):
         """Build the Lights page."""
@@ -747,47 +773,48 @@ class WizLightModernGUI(AnimationMixin):
         bulbs_view = self._view_frames["bulbs"]
         self._dashboard_frame = ctk.CTkFrame(bulbs_view, fg_color="transparent")
         bulbs = self._card(
-            bulbs_view,
-            "Bulbs",
-            "Discover WiZ bulbs on your local network and remove entries that no longer respond.",
+            bulbs_view, "1   Find your lights",
+            "Pair your bulbs in the WiZ app, switch them on and connect to the same Wi-Fi. "
+            "Enable local communication in WiZ.",
         )
-        bulb_actions = ctk.CTkFrame(bulbs, fg_color=self._surface_color(bulbs))
-        bulb_actions.pack(fill="x", padx=14, pady=(0, 10))
+        bulb_actions = ctk.CTkFrame(bulbs, fg_color="transparent")
+        bulb_actions.pack(fill="x", padx=14, pady=(0, 16))
         self.discover_button = ctk.CTkButton(
-            bulb_actions, text="Discover Bulbs", command=self._discover_bulbs, width=140
+            bulb_actions, text="Discover bulbs", command=self._discover_bulbs,
+            height=38, fg_color="#6954D9", hover_color="#5944C3",
         )
-        self.discover_button.pack(side="left", padx=(0, 8))
-        self.remove_stale_button = ctk.CTkButton(
-            bulb_actions,
-            text="Remove Stale",
-            command=self._remove_stale_bulbs,
-            width=130,
-            fg_color="transparent",
-            border_width=1,
-        )
-        self.remove_stale_button.pack(side="left")
-        add_row = ctk.CTkFrame(bulbs, fg_color=self._surface_color(bulbs))
-        add_row.pack(fill="x", padx=14, pady=(0, 10))
+        self.discover_button.pack(side="left", padx=(0, 14))
         self.add_bulb_entry = ctk.CTkEntry(
-            add_row, placeholder_text="Bulb IP address, e.g. 192.168.1.20", width=260
+            bulb_actions, placeholder_text="Or enter a bulb IP address", width=180, height=38,
         )
-        self.add_bulb_entry.pack(side="left", padx=(0, 8))
+        self.add_bulb_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.add_bulb_entry.bind("<Return>", lambda _: self._add_bulb_by_ip())
         ctk.CTkButton(
-            add_row,
-            text="Add by IP",
-            command=self._add_bulb_by_ip,
-            width=110,
-            fg_color="transparent",
-            border_width=1,
-        ).pack(side="left")
-        self.bulb_info = ctk.CTkLabel(bulbs, text="No bulbs found", justify="left", text_color="gray")
-        self.bulb_info.pack(anchor="w", padx=14, pady=(0, 14))
-        self._dashboard_frame.pack(fill="both", expand=True, pady=(0, 12))
+            bulb_actions, text="Add by IP", command=self._add_bulb_by_ip, width=96,
+            height=38, fg_color="transparent", border_width=1, border_color="#65719A",
+        ).pack(side="right")
+
+        verify = self._card(bulbs_view, "2   Check the connection")
+        self.bulb_info = ctk.CTkLabel(verify, text="", anchor="w", justify="left",
+                                      wraplength=480, text_color="#B8BEDB")
+        self.bulb_info.pack(fill="x", padx=14, pady=(0, 8))
+        actions = ctk.CTkFrame(verify, fg_color="transparent")
+        actions.pack(fill="x", padx=14, pady=(0, 14))
+        self.continue_button = ctk.CTkButton(
+            actions, text="Continue to screen sync", command=lambda: self._switch_view("sync"),
+            height=36, width=206, fg_color="#303655", state="disabled",
+        )
+        self.continue_button.pack(side="left")
+        self.remove_stale_button = ctk.CTkButton(
+            actions, text="Remove stale bulbs", command=self._remove_stale_bulbs,
+            fg_color="transparent", hover_color="#303655", text_color="#B8BEDB",
+        )
+
         self._dashboard = BulbDashboard(
             self._dashboard_frame,
             self.controller,
             self._run_async,
-            on_bulb_select=self._on_bulb_select,
+            on_status_change=self._show_bulb_progress,
             on_screen_sync_change=self._set_bulb_screen_sync,
             before_power_off=self._exclude_bulb_before_power_off,
         )
@@ -826,19 +853,22 @@ class WizLightModernGUI(AnimationMixin):
             justify="left",
         ).pack(anchor="w", padx=14, pady=(0, 14))
 
-    def _toggle_live_details(self):
-        """Keep the primary controls compact while retaining live diagnostics."""
-        self._live_details_open = not self._live_details_open
-        if self._live_details_open:
-            self._live_details.pack(fill="x")
-            self._live_details_button.configure(text="Hide live details  ▴")
-        else:
-            self._live_details.pack_forget()
-            self._live_details_button.configure(text="Show live details  ▾")
+    def _show_sync_section(self, name: str):
+        """Switch between existing controls. Keep edited values and the sync session intact."""
+        if self._sync_section == name:
+            return
+        if self._sync_section is not None:
+            self._sync_sections[self._sync_section].pack_forget()
+        if self._sync_tabs.get() != name:
+            self._sync_tabs.set(name)
+        self._sync_section = name
+        self._live_details_open = name == "Live details"
+        self._sync_sections[name].pack(fill="x")
+        self._view_frames["sync"]._parent_canvas.yview_moveto(0)
 
     def _color_panel(self, parent, title: str, rgb_text: str):
         panel = ctk.CTkFrame(parent, corner_radius=10, border_width=1,
-                             fg_color="#111D2E", border_color="#2B3A52")
+                             fg_color="#171A31", border_color="#333958")
         ctk.CTkLabel(panel, text=title, text_color=("gray35", "gray70")).pack(
             anchor="w", padx=12, pady=(10, 0)
         )
@@ -949,12 +979,11 @@ class WizLightModernGUI(AnimationMixin):
         settings.monitor = self._monitor_label_to_index.get(self.monitor_menu.get(), settings.monitor)
         settings.fps = int(self.fps_value.get())
         settings.max_fps = int(self.fps_value.get())
-        settings.min_fps = min(max(8, int(self.fps_value.get()) // 2), int(self.fps_value.get()))
+        settings.min_fps = min(self.min_fps_value.get(), settings.max_fps)
         settings.smoothing = float(self.smoothing_value.get())
         settings.color_boost = float(self.boost_value.get())
         settings.min_brightness = int(self.min_brightness_value.get())
-        settings.ignore_letterbox = True
-        settings.color_algorithm = "auto"
+        settings.ignore_letterbox = bool(self.ignore_letterbox_var.get())
         settings.source_color_space = self.color_source_labels.get(
             self.color_source_value.get(),
             "auto",
@@ -981,16 +1010,21 @@ class WizLightModernGUI(AnimationMixin):
         settings.__post_init__()
         self.config.save()
         if hasattr(self, "header_monitor_var"):
-            self.header_monitor_var.set(f"Monitor: {self.monitor_menu.get()}")
+            self.header_monitor_var.set(self.monitor_menu.get())
         if self.screen_sync and self.screen_sync.is_running:
             self._schedule_screen_sync_restart()
 
     def _queue_screen_sync_settings_save(self, _=None):
+        # Starting another drag must cancel the previous delayed restart,
+        # even before the next settings save fires.
+        if self._screen_sync_reconfigure_id:
+            self.root.after_cancel(self._screen_sync_reconfigure_id)
+            self._screen_sync_reconfigure_id = None
         if self._screen_sync_settings_save_id:
             self.root.after_cancel(self._screen_sync_settings_save_id)
         self._screen_sync_settings_save_id = self.root.after(180, self._save_screen_sync_settings)
         if self.screen_sync and self.screen_sync.is_running:
-            self._set_status("Restarting sync...")
+            self._set_status("Applying changes…")
 
     def _current_clap_config(self) -> ClapConfig:
         clap = self.config.clap
@@ -1013,15 +1047,14 @@ class WizLightModernGUI(AnimationMixin):
     def _restart_screen_sync(self):
         self._screen_sync_reconfigure_id = None
         if self.screen_sync and self.screen_sync.is_running:
-            self._set_status("Restarting sync...")
+            self._set_status("Applying changes…")
             self._stop_screen_sync(update_status=False)
             self._start_screen_sync()
 
     def _on_fps_change(self, value):
         self.fps_value.set(int(float(value)))
         self.fps_label.set(f"Responsiveness: {self.fps_value.get()} FPS")
-        if self.min_fps_value.get() > self.fps_value.get():
-            self.min_fps_value.set(self.fps_value.get())
+        self.min_fps_value.set(min(self.fps_value.get(), max(4, self.fps_value.get() // 2)))
         self._queue_screen_sync_settings_save()
 
     def _on_smoothing_change(self, value):
@@ -1041,8 +1074,8 @@ class WizLightModernGUI(AnimationMixin):
 
     def _brightness_mode_hint_text(self) -> str:
         if self.brightness_mode_labels.get(self.brightness_mode_value.get(), "follow") == "follow":
-            return "Bulb brightness tracks the scene; true black turns the bulb off."
-        return "Brightness stays fixed; only the color follows the screen (black holds the last color)."
+            return "Brightness follows the scene. Blank captures hold the last color."
+        return "Brightness stays fixed. Blank captures hold the last color."
 
     def _update_sync_brightness_state(self) -> None:
         mode = self.brightness_mode_labels.get(self.brightness_mode_value.get(), "follow")
@@ -1050,6 +1083,10 @@ class WizLightModernGUI(AnimationMixin):
         # constant mode dimming is pinned by the Constant Brightness slider
         # and the floor has no effect, so disable it rather than leave a
         # control that silently does nothing.
+        if mode == "constant":
+            self.sync_brightness_slider.master.pack(fill="x", padx=14, pady=(0, 10))
+        else:
+            self.sync_brightness_slider.master.pack_forget()
         self.sync_brightness_slider.configure(state="normal" if mode == "constant" else "disabled")
         self.min_brightness_slider.configure(state="normal" if mode == "follow" else "disabled")
 
@@ -1101,14 +1138,17 @@ class WizLightModernGUI(AnimationMixin):
 
     def _export_diagnostics_report(self) -> None:
         report = build_diagnostics_report(
-            platform="windows-desktop",
+            platform="macos-desktop" if sys.platform == "darwin" else "windows-desktop",
             app_version=__version__,
             bulbs=[
                 {"name": bulb.name, "ip": bulb.ip, "mac": bulb.mac}
                 for bulb in self.config.bulbs
             ],
             screen_sync_settings=self.config.screen_sync.__dict__,
-            runtime_stats=self.screen_sync.debug_snapshot if self.screen_sync else None,
+            runtime_stats=(
+                {**self.screen_sync.debug_snapshot, **self._screen_sync_transport.delivery}
+                if self.screen_sync and self._screen_sync_transport else None
+            ),
             notes=[
                 "WiZ local communication must be enabled on the trusted LAN.",
                 "Hardware color accuracy still requires the camera validation flow.",
@@ -1187,7 +1227,8 @@ class WizLightModernGUI(AnimationMixin):
         if hasattr(self, "sync_primary_button"):
             self.sync_primary_button.configure(
                 text="Stop Screen Sync" if running else "Start Screen Sync",
-                fg_color="#B91C1C" if running else ("#3B8ED0", "#1F6AA5"),
+                fg_color="#B91C1C" if running else "#6954D9",
+                hover_color="#991B1B" if running else "#5944C3",
             )
         self._displayed_sync_running = running
         if hasattr(self, "header_runtime_var"):
@@ -1222,7 +1263,8 @@ class WizLightModernGUI(AnimationMixin):
         output = current_colors.get("all") or (
             average_colors(tuple(current_colors.values())) if current_colors else None
         )
-        if output is not None:
+        view = self._current_view
+        if output is not None and view == "lights" and not self._minimized_to_tray:
             self._update_sync_preview(self.screen_sync, output)
 
         status = snapshot.get("capture_status") or "OK"
@@ -1232,9 +1274,14 @@ class WizLightModernGUI(AnimationMixin):
                 "Capture looks black — the scene may be dark, "
                 "or this content may not be available for capture"
             )
+        delivery = getattr(getattr(self, "_screen_sync_transport", None), "delivery", None)
+        errors = delivery.get("send_errors", 0) if isinstance(delivery, dict) else 0
+        if errors:
+            status = f"{errors} send errors this session"
         status_part = f" | {status}" if status != "OK" else ""
         status_display = "Running" if status == "OK" else status
-        if getattr(self, "_live_details_open", True):
+        show_details = view == "sync" and not self._minimized_to_tray and self._live_details_open
+        if show_details:
             self._set_color_panel(self.sync_target_preview, target)
             self._set_color_panel(self.sync_output_preview, output)
             self._set_metric("fps", f"{snapshot['currentFps']}/{snapshot['requestedFps']}")
@@ -1245,13 +1292,17 @@ class WizLightModernGUI(AnimationMixin):
             self._set_metric("status", status_display)
         self._set_sync_running_ui(True)
         if hasattr(self, "header_runtime_var"):
-            self.header_runtime_var.set(
-                f"{snapshot['capture_method'].upper()} | {snapshot['current_fps']} FPS | {snapshot['send_rate_hz']:.1f} Hz"
-            )
+            runtime = f"{snapshot['capture_method'].upper()} | target {snapshot['current_fps']} FPS | {snapshot['send_rate_hz']:.1f} Hz"
+            if errors:
+                runtime = status
+            elif status in ("Capture failed", "Screen recording permission denied"):
+                runtime = status
+            if self.header_runtime_var.get() != runtime:
+                self.header_runtime_var.set(runtime)
         indicator_color = self._sync_status_color(status)
         if self.status_indicator.cget("fg_color") != indicator_color:
             self.status_indicator.configure(fg_color=indicator_color)
-        if not self.advanced_debug_var.get():
+        if not show_details or not self.advanced_debug_var.get():
             self._screen_sync_debug_id = self.root.after(350, self._refresh_screen_sync_debug)
             return
         self.screen_sync_debug_runtime.set(
@@ -1259,7 +1310,7 @@ class WizLightModernGUI(AnimationMixin):
         )
         self.screen_sync_debug_target.set(f"Target: {self._format_debug_color(target)}")
         self.screen_sync_debug_output.set(f"Output: {self._format_debug_color(output)}")
-        perf_text = f"FPS: {snapshot['current_fps']} | frame {snapshot['average_frame_time_ms']:.1f} ms"
+        perf_text = f"Target FPS: {snapshot['current_fps']} | frame {snapshot['average_frame_time_ms']:.1f} ms"
         if snapshot.get("capture_time_ms") is not None:
             perf_text += (
                 f" | capture {snapshot['capture_time_ms']:.1f} ms"
@@ -1268,7 +1319,7 @@ class WizLightModernGUI(AnimationMixin):
         self.screen_sync_debug_perf.set(perf_text)
         if snapshot["send_rate_hz"] > 0:
             self.screen_sync_debug_cadence.set(
-                f"Cadence: {snapshot['send_rate_hz']:.1f} Hz | {snapshot['send_interval_ms']:.0f} ms | sends {snapshot['updates_sent']}"
+                f"Queued: {snapshot['send_rate_hz']:.1f} Hz | {snapshot['send_interval_ms']:.0f} ms | sends {snapshot['updates_sent']}"
             )
         else:
             self.screen_sync_debug_cadence.set(
@@ -1323,13 +1374,8 @@ class WizLightModernGUI(AnimationMixin):
     def _sync_bulb_widgets(self):
         """Apply the configured-bulb state to whichever pages are built."""
         has_bulbs = bool(self.config.bulbs)
-        bulb_info = getattr(self, "bulb_info", None)
-        if bulb_info is not None:
-            if has_bulbs:
-                text = "\n".join([f"- {bulb.name} ({bulb.ip})" for bulb in self.config.bulbs])
-                bulb_info.configure(text=text, text_color=("gray20", "gray80"))
-            else:
-                bulb_info.configure(text="No bulbs found", text_color="gray")
+        if self._dashboard is not None and not has_bulbs:
+            self._show_bulb_progress([])
         for attr in (
             "sync_primary_button",
             "screen_sync_switch",
@@ -1345,7 +1391,9 @@ class WizLightModernGUI(AnimationMixin):
             widget = getattr(self, attr, None)
             if widget is not None:
                 try:
-                    widget.configure(state="normal" if has_bulbs else "disabled")
+                    state = "normal" if has_bulbs else "disabled"
+                    if widget.cget("state") != state:
+                        widget.configure(state=state)
                 except Exception:
                     pass
 
@@ -1354,24 +1402,31 @@ class WizLightModernGUI(AnimationMixin):
         if hasattr(self, "header_bulbs_var"):
             self.header_bulbs_var.set(f"Bulbs: {len(self.config.bulbs)}")
         if hasattr(self, "header_monitor_var"):
-            self.header_monitor_var.set(f"Monitor: {self.monitor_menu.get()}")
+            self.header_monitor_var.set(self.monitor_menu.get())
         if hasattr(self, "layout_frame"):
             self._refresh_screen_sync_layout_controls()
         if getattr(self, "_current_view", None) == "bulbs":
             self._update_dashboard()
 
     def _discover_bulbs(self):
-        self._set_status("Discovering...")
+        if self.discover_button.cget("state") == "disabled":
+            return
+        self.discover_button.configure(state="disabled", text="Searching…")
+        self._set_status("Searching your network…")
 
         async def discover():
             try:
                 bulbs = await self.controller.discover()
                 self.config.add_discovered_bulbs(bulbs)
                 self.root.after(0, self._refresh_after_bulb_config_change)
-                self.root.after(0, lambda: self._set_status(f"Found {len(bulbs)} bulb(s)"))
+                status = f"Found {len(bulbs)} bulb(s)" if bulbs else "No bulbs found. Try adding a bulb by IP."
+                self.root.after(0, lambda: self._set_status(status))
             except Exception as exc:
                 message = f"Error: {exc}"
                 self.root.after(0, lambda msg=message: self._set_status(msg))
+            finally:
+                if not self._closing:
+                    self.root.after(0, lambda: self.discover_button.configure(state="normal", text="Discover bulbs"))
 
         self._run_async(discover())
 
@@ -1608,19 +1663,21 @@ class WizLightModernGUI(AnimationMixin):
                 transport.send(bulb_colors, brightness)
 
         try:
+            capture_config = build_optimized_capture_config(settings, active_regions)
             transport = ScreenSyncTransport(
                 self.controller,
                 self._async_runner.submit,
                 FastBulbSenderPool(
-                    max_send_hz=min(28, max(12, settings.max_fps)), prewarm_ips=ips,
+                    max_send_hz=min(28, max(12, capture_config.max_fps)), prewarm_ips=ips,
                     keep_awake=bool(getattr(settings, "keep_awake", False)),
                 ),
             )
             self._screen_sync_transport = transport
             self.screen_sync = OptimizedScreenSync(
                 on_color_change=on_color_change,
-                config=build_optimized_capture_config(settings, active_regions),
+                config=capture_config,
             )
+            self.screen_sync.on_capture_hold = transport.invalidate
             engine_holder["engine"] = self.screen_sync
             future = WizLightModernGUI._run_sync_worker(self.screen_sync.start)
         except Exception as exc:
@@ -1658,15 +1715,20 @@ class WizLightModernGUI(AnimationMixin):
             self.root.after_cancel(self._screen_sync_debug_id)
         self._refresh_screen_sync_debug()
         self._schedule_link_check()
+        # An edit may have been saved while verification or capture startup
+        # was still running, before there was a running engine to restart.
+        if self.config.screen_sync != settings:
+            self._schedule_screen_sync_restart()
 
         profile = "cinematic single" if mode == "single" and settings.color_algorithm == "auto" else settings.color_algorithm.upper()
         mapping = self.controller.summarize_screen_sync_mapping(ips)
         runtime = f"{self.screen_sync.capture_method.upper()} / {profile}"
+        if settings.mode == "zones" and mode != "zones":
+            runtime += " / whole screen (need two assigned areas)"
         if mapping:
             runtime = f"{runtime} / {mapping}"
         skipped = len(configured_ips) - len(ips)
-        # Follow mode switches the bulb off on black; coming back then costs
-        # the bulb's own fade-in, which only the WiZ app can change.
+        # A bulb configured to fade on power transitions may respond slowly.
         fade_ms = self.controller.max_fade_ms(ips) if settings.brightness_mode == "follow" else 0
         if not isinstance(fade_ms, int):
             fade_ms = 0
@@ -1674,7 +1736,7 @@ class WizLightModernGUI(AnimationMixin):
             f"Screen sync ON ({runtime}{', skipped ' + str(skipped) + ' stale bulb(s)' if skipped else ''})"
             + (f" | profile setup incomplete: {warning}" if warning else "")
             + (
-                f" | bulb fade is {fade_ms} ms: set Fade in/out to 0 in the WiZ app for faster returns from black"
+                f" | bulb fade is {fade_ms} ms: set Fade in/out to 0 in the WiZ app for faster power transitions"
                 if fade_ms >= 100 else ""
             )
         )
@@ -1876,6 +1938,9 @@ class WizLightModernGUI(AnimationMixin):
 
     def _stop_screen_sync(self, update_status: bool = True):
         self._sync_restart_pending = False
+        if getattr(self, "_screen_sync_reconfigure_id", None):
+            self.root.after_cancel(self._screen_sync_reconfigure_id)
+            self._screen_sync_reconfigure_id = None
         launching = getattr(self, "_sync_launch_future", None)
         self._sync_launch_future = None
         launch_poll_id = getattr(self, "_sync_launch_poll_id", None)
@@ -1986,15 +2051,6 @@ class WizLightModernGUI(AnimationMixin):
     
     # === View Switching ===
     
-    def _scroll_to_sync_settings(self):
-        self._switch_view("sync")
-        self.root.update_idletasks()
-        canvas = self._controls_frame._parent_canvas
-        bounds = canvas.bbox("all")
-        if bounds and bounds[3] > 0:
-            canvas.yview_moveto(self._sync_settings_card.winfo_y() / bounds[3])
-            self._controls_frame._queue_canvas_repaint()
-
     def _switch_view(self, view: str):
         """Switch between primary app sections."""
         if view == self._current_view:
@@ -2007,7 +2063,7 @@ class WizLightModernGUI(AnimationMixin):
         previous_view = self._current_view
         if previous_view:
             self._view_buttons[previous_view].configure(
-                fg_color="transparent", text_color="#A5B7CF",
+                fg_color="transparent", text_color="#B8BEDB",
             )
 
         self._current_view = view
@@ -2015,7 +2071,7 @@ class WizLightModernGUI(AnimationMixin):
         self._page_title_var.set(title)
         self._page_subtitle_var.set(subtitle)
 
-        self._view_buttons[view].configure(fg_color="#244D7B", text_color="#FFFFFF")
+        self._view_buttons[view].configure(fg_color="#433984", text_color="#FFFFFF")
         frame._parent_frame.tkraise()
 
         if view == "bulbs":
@@ -2025,7 +2081,7 @@ class WizLightModernGUI(AnimationMixin):
     
     def _dashboard_bulbs(self) -> list[BulbInfo]:
         return [
-            BulbInfo(ip=b.ip, name=b.name, screen_sync_enabled=b.screen_sync_enabled)
+            BulbInfo(ip=b.ip, name=b.name, mac=b.mac, screen_sync_enabled=b.screen_sync_enabled)
             for b in self.config.bulbs
         ]
 
@@ -2036,10 +2092,30 @@ class WizLightModernGUI(AnimationMixin):
             self._dashboard.start_auto_refresh(interval_ms=5000)
             self._dashboard.set_bulbs(bulbs)
     
-    def _on_bulb_select(self, ip: str):
-        """Handle bulb selection from dashboard."""
-        self._switch_view("lights")
-        self._set_status(f"Selected: {ip}")
+    def _show_bulb_progress(self, bulbs):
+        """Show replies from actual devices separately from the saved list."""
+        if not bulbs:
+            text = "Discover a bulb or add its IP address. WizLight will check for a reply automatically."
+            self._dashboard_frame.pack_forget()
+            self.remove_stale_button.pack_forget()
+        else:
+            if not self._dashboard_frame.winfo_manager():
+                self._dashboard_frame.pack(fill="both", expand=True, pady=(0, 12))
+                self.remove_stale_button.pack(side="right")
+            online = sum(b.reachable is True for b in bulbs)
+            if any(b.reachable is None for b in bulbs):
+                text = f"{online} connected. Checking the remaining lights…" if online else "Checking your lights…"
+            elif not online:
+                text = "No bulbs replied. Check power and Wi-Fi, then try Discover bulbs again."
+            elif not any(b.reachable and b.screen_sync_enabled for b in bulbs):
+                text = "Select at least one connected bulb below to use screen sync."
+            else:
+                text = f"{online} of {len(bulbs)} connected. Choose which bulbs to include below."
+        if self.bulb_info.cget("text") != text:
+            self.bulb_info.configure(text=text)
+        state = "normal" if any(b.reachable and b.screen_sync_enabled for b in bulbs) else "disabled"
+        if self.continue_button.cget("state") != state:
+            self.continue_button.configure(state=state, fg_color="#6954D9" if state == "normal" else "#303655")
 
     def _set_bulb_screen_sync(self, ip: str, enabled: bool):
         if not self.config.set_bulb_screen_sync(ip, enabled):
@@ -2217,7 +2293,10 @@ class WizLightModernGUI(AnimationMixin):
         if self._temp_debounce_id:
             self.root.after_cancel(self._temp_debounce_id)
         if self._screen_sync_settings_save_id:
-            self.root.after_cancel(self._screen_sync_settings_save_id)
+            try:
+                self._save_screen_sync_settings()
+            except OSError as exc:
+                print(f"Could not save sync settings on exit: {exc}")
         if self._screen_sync_reconfigure_id:
             self.root.after_cancel(self._screen_sync_reconfigure_id)
         if self._screen_sync_debug_id:

@@ -29,14 +29,14 @@ Run:
 python scripts\measure_control_effects.py
 ```
 
-This uses fixed synthetic scenes and verifies that visible controls produce measurable output changes:
+This passes desktop settings through the runtime configuration builder and checks four effects on fixed synthetic scenes.
 
 - Responsiveness changes requested FPS.
 - Smoothness changes transition distance.
 - Color Punch changes mapped output color.
 - Dark Scene Floor lifts dim-scene output.
 
-If a visible control fails this test, hide it in Advanced/Diagnostics or remove it.
+Run `python scripts/make_sync_test_clips.py` with FFmpeg including libx264, libx265 and zscale to regenerate the [device comparison clips](device-preflight.md) in `output/preflight`.
 
 ## Fake UDP Bulb
 

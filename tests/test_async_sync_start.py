@@ -144,3 +144,24 @@ def test_preflight_runs_target_and_mapping_steps_off_ui_thread(monkeypatch):
         app._finish_sync_start.assert_called_once()
     finally:
         runner.shutdown()
+
+
+def test_tuning_changed_during_startup_restarts_with_saved_settings():
+    from copy import deepcopy
+    from src.core.config import ScreenSyncConfig
+
+    app, future = _app()
+    app.config.screen_sync = ScreenSyncConfig()
+    launch_settings = deepcopy(app.config.screen_sync)
+    app.config.screen_sync.smoothing = .56
+    app._sync_launch_future = future
+    app._screen_sync_debug_id = None
+    app.screen_sync = SimpleNamespace(capture_method="mss")
+    app.controller = Mock()
+    app._schedule_link_check = Mock()
+    app._refresh_screen_sync_debug = Mock()
+    app._schedule_screen_sync_restart = Mock()
+    app._schedule_bulb_recovery_monitor = Mock()
+    future.set_result(None)
+    WizLightModernGUI._poll_sync_launch(app, future, ["lamp"], ["lamp"], launch_settings, "single", None)
+    app._schedule_screen_sync_restart.assert_called_once()

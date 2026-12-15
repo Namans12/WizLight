@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'screens/home_screen.dart';
 import 'services/screen_capture_service.dart';
+import 'services/wiz_bulb_service.dart';
 
 void main() {
   runApp(const WizLightAndroidApp());
@@ -112,7 +113,9 @@ ThemeData buildWizTheme({bool tv = false}) {
 }
 
 class WizLightAndroidApp extends StatefulWidget {
-  const WizLightAndroidApp({super.key, this.isTelevision});
+  const WizLightAndroidApp({super.key, this.isTelevision, this.bulbService});
+
+  final WizBulbService? bulbService;
 
   /// Tests can force the TV decision; null asks the native side.
   final bool? isTelevision;
@@ -149,7 +152,7 @@ class _WizLightAndroidAppState extends State<WizLightAndroidApp> {
           child: child!,
         );
       },
-      home: const HomeScreen(),
+      home: HomeScreen(isTelevision: _tv, bulbService: widget.bulbService),
     );
   }
 }

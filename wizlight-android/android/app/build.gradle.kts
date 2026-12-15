@@ -7,6 +7,8 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val previewBuild = providers.gradleProperty("wizPreview").orNull == "true"
+
 android {
     namespace = "com.wizlight.app"
     compileSdk = flutter.compileSdkVersion
@@ -22,6 +24,8 @@ android {
 
     defaultConfig {
         applicationId = "com.wizlight.app"
+        if (previewBuild) applicationIdSuffix = ".preview"
+        manifestPlaceholders["wizLabel"] = if (previewBuild) "WizLight Preview" else "WizLight Sync"
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
@@ -41,7 +45,7 @@ android {
     val releaseStorePassword = signingValue("storePassword", "ANDROID_KEYSTORE_PASSWORD")
     val releaseKeyAlias = signingValue("keyAlias", "ANDROID_KEY_ALIAS")
     val releaseKeyPassword = signingValue("keyPassword", "ANDROID_KEY_PASSWORD")
-    val hasReleaseSigning = listOf(
+    val hasReleaseSigning = !previewBuild && listOf(
         releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
     ).all { !it.isNullOrBlank() }
 

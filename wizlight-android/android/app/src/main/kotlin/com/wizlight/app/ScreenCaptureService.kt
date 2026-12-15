@@ -128,6 +128,8 @@ class ScreenCaptureService : Service() {
     private var lastError: String? = null
     private var sessionId = ""
     private var sessionFailure: String? = null
+    private var guard = CaptureGuard()
+    @Volatile private var contentVisible = true
     private var latestGrids: Map<String, IntArray>? = null
     private var latestGridsSize = 56
     private var freshNeededSinceMs = 0L
@@ -142,6 +144,14 @@ class ScreenCaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mediaProjectionCallback =
         object : MediaProjection.Callback() {
+            override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                contentVisible = isVisible
+                captureHandler?.post {
+                    if (!isRunning) return@post
+                    if (isVisible) nudgeFreshFrame() else holdPicture("Shared window hidden")
+                }
+            }
+
             override fun onStop() {
                 if (isRunning) {
                     stopCapture(stopProjection = false)
@@ -161,7 +171,12 @@ class ScreenCaptureService : Service() {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
+            // Ignore changes caused by resizing our own virtual display.
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return
             scheduleResize()
+            val handler = captureHandler ?: return
+            handler.removeCallbacks(modeChangeCheck)
+            handler.postDelayed(modeChangeCheck, 1200L)
         }
     }
 
@@ -174,6 +189,7 @@ class ScreenCaptureService : Service() {
             try {
                 captureFrame()
             } catch (error: Exception) {
+                holdPicture("Capture error")
                 lastError = error.message ?: error.toString()
                 maybePostStatus()
             }
@@ -218,6 +234,14 @@ class ScreenCaptureService : Service() {
     }
 
     private val resizeRunnable = Runnable { resizeCapture() }
+
+    // A TV can change refresh rate without changing dimensions. Ask once for
+    // an updated picture if delivery stalled across that physical mode change.
+    private val modeChangeCheck = Runnable {
+        if (isRunning && contentVisible && guard.lastReason == CaptureGuard.STATIC && guard.heldSince != null) {
+            nudgeFreshFrame()
+        }
+    }
 
     /** Latest size from onCapturedContentResize (API 34+), kept through the debounce. */
     @Volatile private var pendingContentSize: Pair<Int, Int>? = null
@@ -339,6 +363,7 @@ class ScreenCaptureService : Service() {
             val projectionManager =
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = projectionManager.getMediaProjection(mediaProjectionResultCode, projectionData)
+            contentVisible = true
             mediaProjection?.registerCallback(mediaProjectionCallback, mainHandler)
 
             imageReader = createImageReaderWithHdrFallback()
@@ -375,6 +400,7 @@ class ScreenCaptureService : Service() {
         sdrSwitchedAtMs = 0L
         displayRebuilt = false
         lastAcquiredAtMs = 0L
+        guard = CaptureGuard()
         blackNotified = false
         try {
             (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
@@ -447,6 +473,11 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun holdPicture(reason: String) {
+        latestGrids = null
+        if (guard.reject(reason, SystemClock.elapsedRealtime())) engine.suspendOutput()
+    }
+
     private fun captureFrame() {
         applyQueuedSettings()
         val wasHdrReader = hdrReaderActive
@@ -460,6 +491,9 @@ class ScreenCaptureService : Service() {
             // Static screens produce no new frames (VirtualDisplay only pushes
             // on change) — keep the diagnostics heartbeat alive regardless so
             // the UI doesn't look dead.
+            val age = SystemClock.elapsedRealtime() - lastFreshFrameAtMs
+            if (!contentVisible) holdPicture("Shared window hidden")
+            if (latestGrids != null && !guard.canReplay(age)) holdPicture(CaptureGuard.STATIC)
             latestGrids?.let {
                 val allowed = CaptureFormatPolicy.replayAllowed(
                     freshNeededSinceMs, SystemClock.elapsedRealtime(), engine.effectiveMode == "zones",
@@ -474,6 +508,7 @@ class ScreenCaptureService : Service() {
             return
         }
         lastFreshFrameAtMs = SystemClock.elapsedRealtime()
+        guard.frameArrived(lastFreshFrameAtMs)
         lastAcquiredAtMs = lastFreshFrameAtMs
         var fallbackToSdr = false
         try {
@@ -495,13 +530,33 @@ class ScreenCaptureService : Service() {
                 engine.capturedPixelsAreSrgb = true
                 captureBufferFormat = "rgba_fp16_bt2020_pq"
             }
-            val frame = imageToFrame(image) ?: return
+            if (!contentVisible) {
+                holdPicture("Shared window hidden")
+                maybePostStatus()
+                return
+            }
+            val frame = imageToFrame(image) ?: run {
+                holdPicture("Unreadable image")
+                maybePostStatus()
+                return
+            }
             val contentFrame = cropContentArea(frame, ignoreLetterbox)
 
             // Dedicated area grids only while Regions is active. A live switch to Regions is made
             // immediate by forcing a fresh frame (applyQueuedSettings), not by always sampling them.
             val size = sampleSize
-            val grids = mutableMapOf("all" to sampleGrid(contentFrame, size))
+            val picture = sampleGrid(contentFrame, size)
+            val wasHeld = guard.heldSince != null
+            framesProcessed++
+            if (!guard.accept(picture, size, lastFreshFrameAtMs)) {
+                latestGrids = null
+                if (!wasHeld) engine.suspendOutput()
+                // Request confirmation even if the new picture is a static menu.
+                if (guard.needsConfirmation) nudgeFreshFrame()
+                maybePostStatus()
+                return
+            }
+            val grids = mutableMapOf("all" to picture)
             if (engine.effectiveMode == "zones") {
                 for (region in bulbTargets.map { it.region }.toSet()) {
                     grids[region] = sampleGrid(cropRelativeRegion(contentFrame, region), size)
@@ -512,13 +567,13 @@ class ScreenCaptureService : Service() {
             latestGridsSize = size
             freshNeededSinceMs = 0L
             engine.submitFrame(grids, size)
-            framesProcessed += 1
             if (engine.updatesSent > 0) {
                 lastError = null
             }
             maybePostStatus()
         } catch (error: Exception) {
             lastError = error.message ?: error.toString()
+            holdPicture("Unreadable image")
             if (hdrReaderActive) fallbackToSdr = true // HDR frame handling failed: drop to SDR
             maybePostStatus()
         } finally {
@@ -625,7 +680,7 @@ class ScreenCaptureService : Service() {
         ignoreLetterbox = s.ignoreLetterbox
         sampleSize = s.sampleSize
         requestedMode = s.mode
-        if (gridsChanged) {
+        if (gridsChanged || (guard.heldSince != null && guard.lastReason == CaptureGuard.STATIC)) {
             // Replayed grids were built with the old crop / size / mode. Hold them back and make the
             // virtual display deliver a fresh frame (same nudge as rebuildDisplay) so it takes effect now.
             freshNeededSinceMs = SystemClock.elapsedRealtime()
@@ -820,7 +875,15 @@ class ScreenCaptureService : Service() {
         payload["hdrFallback"] = hdrFallback
         payload["hdrFallbackReason"] = hdrFallbackReason
 
-        updateBlackWarning(engine.captureLooksBlack)
+        val heldMs = guard.heldSince?.let { now - it } ?: 0L
+        val looksBlank = heldMs >= 3000 && guard.lastReason != CaptureGuard.STATIC
+        payload["captureLooksBlack"] = looksBlank
+        payload["rejectedFrames"] = guard.rejectedFrames
+        payload["longestGapMs"] = guard.longestGapMs
+        payload["longestHoldMs"] = guard.longestHold(now)
+        payload["lastHoldReason"] = guard.lastReason
+        payload["outputHeld"] = guard.heldSince != null
+        updateBlackWarning(looksBlank)
         SyncBridge.post("onSyncUpdate", payload)
     }
 
@@ -880,7 +943,7 @@ class ScreenCaptureService : Service() {
     }
 
     private val blackMessage =
-        "Screen looks black \u2014 this app may block capture (protected video). Use Play from USB for local files."
+        "Lights held. Video may be hidden or dark. For local files, try USB video."
 
     private fun createNotification(black: Boolean = false): Notification {
         val tv = isTelevisionDevice(this)

@@ -2,6 +2,7 @@
 # macOS PyInstaller spec for WizLight.
 # Produces a .app bundle that is then packaged into a .dmg by build_macos.sh.
 
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 root = Path.cwd()
+qt_preview = os.environ.get("WIZ_QT_PREVIEW") == "1"
+app_name = "WizLight-Qt" if qt_preview else "WizLight"
 sys.path.insert(0, str(root / "packaging"))
 from version_tools import read_version  # noqa: E402
 
@@ -18,7 +21,8 @@ datas = [
     (str(root / "LICENSE"), "."),
     (str(root / "packaging" / "assets"), "packaging/assets"),
 ]
-datas += collect_data_files("customtkinter")
+if not qt_preview:
+    datas += collect_data_files("customtkinter")
 
 hiddenimports = []
 for package in (
@@ -27,7 +31,8 @@ for package in (
     "pystray",
     "pywizlight",
 ):
-    hiddenimports += collect_submodules(package)
+    if not qt_preview or package in ("PIL", "pywizlight"):
+        hiddenimports += collect_submodules(package)
 
 optional_hiddenimports = [
     "mss",                  # cross-platform fallback capture
@@ -41,7 +46,7 @@ hiddenimports += optional_hiddenimports
 
 
 a = Analysis(
-    [str(root / "packaging" / "wizlight_gui_entry.py")],
+    [str(root / "src/gui/qt_preview.py" if qt_preview else root / "packaging/wizlight_gui_entry.py")],
     pathex=[str(root)],
     binaries=[],
     datas=datas,
@@ -68,7 +73,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="WizLight",
+    name=app_name,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -91,20 +96,20 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="WizLight",
+    name=app_name,
 )
 
 app = BUNDLE(
     coll,
-    name="WizLight.app",
+    name=app_name + ".app",
     icon=str(root / "packaging" / "assets" / "wizlight.icns")
         if (root / "packaging" / "assets" / "wizlight.icns").exists()
         else None,
-    bundle_identifier="com.wizlight.desktop",
+    bundle_identifier="com.wizlight.desktop.qt" if qt_preview else "com.wizlight.desktop",
     version=VERSION,
     info_plist={
-        "CFBundleName": "WizLight",
-        "CFBundleDisplayName": "WizLight",
+        "CFBundleName": app_name,
+        "CFBundleDisplayName": app_name,
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": VERSION,
         "LSMinimumSystemVersion": "11.0",

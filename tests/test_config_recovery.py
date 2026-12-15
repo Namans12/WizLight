@@ -32,7 +32,7 @@ def test_invalid_and_future_fields_do_not_discard_valid_settings(tmp_path):
     assert config.screen_sync.max_fps == 28
     assert config.screen_sync.use_gpu is False
     assert config.clap.double_clap is False
-    assert config.screen_sync.smoothing == .2
+    assert config.screen_sync.smoothing == .18
 
 
 def test_failed_atomic_replace_keeps_previous_settings(tmp_path):

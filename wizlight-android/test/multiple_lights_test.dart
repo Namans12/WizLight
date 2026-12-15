@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wizlight_android/main.dart';
+import 'fake_verification.dart';
 import 'package:wizlight_android/models/wiz_bulb.dart';
 import 'package:wizlight_android/screens/home_screen.dart';
 import 'package:wizlight_android/services/wiz_bulb_service.dart';
@@ -28,7 +29,9 @@ void main() {
             {'sessionId': '', 'backend': 'screen', 'state': 'stopped'});
     addTearDown(() => tester.binding.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null));
-    await tester.pumpWidget(const WizLightAndroidApp());
+    await tester.pumpWidget(WizLightAndroidApp(
+      bulbService: FakeVerification(),
+    ));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();

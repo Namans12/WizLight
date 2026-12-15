@@ -1,4 +1,4 @@
-"""Startup builds only the Screen sync page; the other pages are built on demand.
+"""With saved bulbs startup builds only the Screen sync page; the other pages are built on demand.
 
 Tests in this module share one real GUI (Tk tolerates one interpreter per
 process) and run in definition order: the early tests rely on the pages not
@@ -31,7 +31,9 @@ BULBS_WIDGETS = ("discover_button", "remove_stale_button", "add_bulb_entry", "bu
 def gui():
     tmp_path = Path(tempfile.mkdtemp()) / "config.json"
     mp = pytest.MonkeyPatch()
-    mp.setattr(Config, "load", classmethod(lambda cls, path=None: Config(_config_path=path or tmp_path)))
+    mp.setattr(Config, "load", classmethod(lambda cls, path=None: Config(
+        _config_path=path or tmp_path, bulbs=[BulbConfig(ip="192.0.2.1", name="Desk")],
+    )))
     mp.setattr(modern_app_module, "is_tray_available", lambda: False)
     app = modern_app_module.WizLightModernGUI()
     try:
@@ -113,7 +115,7 @@ def test_each_page_exists_after_switching_to_it(gui, view):
     if view == "bulbs":
         assert all(hasattr(gui, name) for name in BULBS_WIDGETS)
         assert gui._dashboard is not None
-        assert gui.bulb_info.cget("text") == "No bulbs found"
+        assert "Discover" in gui.bulb_info.cget("text")
         assert gui.remove_stale_button.cget("state") == "disabled"
 
 
@@ -171,3 +173,20 @@ def test_importing_the_gui_module_does_not_import_sounddevice():
         "assert 'sounddevice' not in sys.modules, 'sounddevice imported eagerly'"
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_standard_saves_tuning_without_resetting_other_settings(gui):
+    import json
+    gui.config.screen_sync.color_algorithm = "histogram"
+    gui.ignore_letterbox_var.set(False)
+    gui._on_fps_change(12)
+    gui._on_smoothing_change(.47)
+    gui._on_boost_change(1.6)
+    gui._save_screen_sync_settings()
+    data = json.loads(gui.config._config_path.read_text(encoding="utf-8"))
+    settings = data["screen_sync"]
+    assert data["explicit_sync_tuning"]
+    assert (settings["max_fps"], settings["min_fps"]) == (12, 6)
+    assert (settings["smoothing"], settings["color_boost"]) == (.47, 1.6)
+    assert settings["color_algorithm"] == "histogram"
+    assert not settings["ignore_letterbox"]

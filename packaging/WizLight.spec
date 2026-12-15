@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -7,6 +9,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 root = Path.cwd()
+qt_preview = os.environ.get("WIZ_QT_PREVIEW") == "1"
 sys.path.insert(0, str(root / "packaging"))
 from version_tools import write_windows_version_file  # noqa: E402
 
@@ -17,7 +20,8 @@ datas = [
     (str(root / "LICENSE"), "."),
     (str(root / "packaging" / "assets"), "packaging/assets"),
 ]
-datas += collect_data_files("customtkinter")
+if not qt_preview:
+    datas += collect_data_files("customtkinter")
 
 hiddenimports = []
 for package in (
@@ -26,7 +30,8 @@ for package in (
     "pystray",
     "pywizlight",
 ):
-    hiddenimports += collect_submodules(package)
+    if not qt_preview or package in ("PIL", "pywizlight"):
+        hiddenimports += collect_submodules(package)
 
 optional_hiddenimports = [
     "dxcam",
@@ -40,7 +45,7 @@ hiddenimports += optional_hiddenimports
 
 
 a = Analysis(
-    [str(root / "packaging" / "wizlight_gui_entry.py")],
+    [str(root / "src/gui/qt_preview.py" if qt_preview else root / "packaging/wizlight_gui_entry.py")],
     pathex=[str(root)],
     binaries=[],
     datas=datas,
@@ -66,7 +71,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="WizLight",
+    name="WizLight-Qt" if qt_preview else "WizLight",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -87,5 +92,9 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="WizLight",
+    name="WizLight-Qt" if qt_preview else "WizLight",
 )
+
+if qt_preview:
+    launcher = "Start test profile.cmd"
+    shutil.copyfile(root / "packaging" / launcher, Path(DISTPATH) / "WizLight-Qt" / launcher)

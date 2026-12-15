@@ -1,7 +1,7 @@
 """Cross-platform display gamut + HDR auto-detection.
 
 Provides a single helper, :func:`detect_display_profile`, that returns a
-:class:`DetectedDisplayProfile` describing the primary display's colour
+:class:`DetectedDisplayProfile` describing a display's colour
 characteristics. Used by the screen-sync pipeline to pick a sensible default
 ``source_color_space`` and ``device_profile`` when the user has selected
 ``"auto"`` in the GUI / config.
@@ -40,11 +40,11 @@ class DetectedDisplayProfile:
     notes: str = ""
 
 
-def detect_display_profile() -> DetectedDisplayProfile:
+def detect_display_profile(monitor: int = 0) -> DetectedDisplayProfile:
     system = platform.system().lower()
     try:
         if system == "darwin":
-            return _detect_macos()
+            return _detect_macos(monitor)
         if system == "windows":
             return _detect_windows()
         if system == "linux":
@@ -58,8 +58,8 @@ def detect_display_profile() -> DetectedDisplayProfile:
 # macOS
 # ────────────────────────────────────────────────────────────────────────────────
 
-def _detect_macos() -> DetectedDisplayProfile:
-    """Use Core Graphics + AppKit to inspect the primary display's colour space."""
+def _detect_macos(monitor: int = 0) -> DetectedDisplayProfile:
+    """Follow MSS's active display order. Combined captures use the main display."""
     try:
         from Quartz import (                      # type: ignore[import-not-found]
             CGMainDisplayID,
@@ -72,7 +72,17 @@ def _detect_macos() -> DetectedDisplayProfile:
             notes=f"macOS detected but PyObjC missing: {exc!r}",
         )
 
-    cs = CGDisplayCopyColorSpace(CGMainDisplayID())
+    display_id = CGMainDisplayID()
+    if monitor > 0:
+        try:
+            from Quartz import CGGetActiveDisplayList
+            error, displays, count = CGGetActiveDisplayList(32, None, None)
+            if not error and monitor <= count:
+                display_id = displays[monitor - 1]
+        except (ImportError, IndexError, TypeError, ValueError):
+            # Older bridges may not expose the list. Keep the main display.
+            pass
+    cs = CGDisplayCopyColorSpace(display_id)
     desc = str(CFCopyDescription(cs)).lower() if cs is not None else ""
 
     gamut = "srgb"
@@ -89,8 +99,6 @@ def _detect_macos() -> DetectedDisplayProfile:
         gamut = "display-p3"
 
     hdr = "extended" in desc or "linear" in desc or gamut == "rec2020"
-    # All Retina Macs since 2016 use P3 OLED-like behaviour for ambient sync.
-    # Treat the model as an OLED-like profile so true-blacks aren't lifted.
     notes = f"macOS color space: {desc!r}"
     primary_hdr = "hdr10" if hdr else "none"
     return DetectedDisplayProfile(

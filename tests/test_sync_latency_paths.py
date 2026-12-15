@@ -72,7 +72,7 @@ def _run_two_frames(monkeypatch, frame_diff):
         if len(captures) > 2:
             # Out of frames: stop instead of looping on StopIteration forever.
             engine._running = False
-        return np.zeros((8, 8, 3), dtype=np.uint8)
+        return np.full((8, 8, 3), 128, dtype=np.uint8)
 
     def update(_frame):
         engine._motion_detector.last_diff = frame_diff
@@ -414,3 +414,12 @@ def test_physical_orange_trim_preserves_dark_gray_in_other_zone():
         tuned = engine._extract_colors(frame)
         assert tuned["right"] == original["right"] == (255, 255, 255)
         assert tuned["left"][1] > original["left"][1]
+
+
+def test_legacy_fixed_capture_uses_same_fps_for_gpu_and_cpu():
+    from src.core.config import ScreenSyncConfig
+    from src.features.screen_sync_v2 import build_optimized_capture_config
+
+    settings = ScreenSyncConfig(adaptive_fps=False, fps=48, max_fps=12)
+    capture = build_optimized_capture_config(settings, ())
+    assert capture.fps == capture.max_fps == 48

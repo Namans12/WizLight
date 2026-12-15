@@ -38,7 +38,7 @@ async def prepare_screen_sync_mapping(controller, ips, settings) -> None:
         source_color_space="srgb" if source in (None, "", "auto") else source,
         device_profile="generic" if profile in (None, "", "auto") else profile,
         cool_mix_bias=float(resolved.get("cool_mix_bias", 0.0)),
-        mixing_model=settings.mixing_model,
+        mixing_model=getattr(settings, "mixing_model", "heuristic"),
     )
 
 
@@ -50,19 +50,33 @@ class ScreenSyncTransport:
         self.fast_sender = fast_sender
         self._lock = RLock()
         self._closed = False
+        self._fallback_errors = 0
         self.dispatcher = CoalescingAsyncDispatcher(submit, self._apply_update)
 
     async def _apply_update(self, update: ScreenSyncUpdate) -> None:
-        if not isinstance(update.brightness, Mapping):
-            await self._controller.set_screen_sync_map(update.colors, update.brightness)
-            return
-        await asyncio.gather(
-            *(
+        if isinstance(update.brightness, Mapping):
+            requests = [
                 self._controller.set_screen_sync_map({ip: color}, update.brightness.get(ip))
                 for ip, color in update.colors.items()
-            ),
-            return_exceptions=True,
-        )
+            ]
+        else:
+            requests = [self._controller.set_screen_sync_map(update.colors, update.brightness)]
+        results = await asyncio.gather(*requests, return_exceptions=True)
+        failures = sum(1 if isinstance(item, BaseException) else (item or 0) for item in results)
+        if failures:
+            with self._lock:
+                self._fallback_errors += failures
+
+    @property
+    def delivery(self) -> dict[str, int]:
+        """Local transport counters. A successful socket write does not confirm bulb receipt."""
+        stats = self.fast_sender.stats
+        with self._lock:
+            return {
+                "datagrams_sent": sum(int(row["datagrams_sent"]) for row in stats),
+                "send_errors": sum(int(row["send_errors"]) for row in stats) + self._fallback_errors,
+                "dropped": sum(int(row["dropped"]) for row in stats),
+            }
 
     def send(self, colors, brightness: Brightness) -> None:
         with self._lock:
@@ -76,6 +90,12 @@ class ScreenSyncTransport:
                 self.fast_sender.send_payload_map(payloads, update.brightness)
             else:
                 self.dispatcher.submit(update)
+
+    def invalidate(self) -> None:
+        with self._lock:
+            if not self._closed:
+                self.fast_sender.invalidate()
+                self.dispatcher.invalidate()
 
     def close(self) -> None:
         with self._lock:

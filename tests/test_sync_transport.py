@@ -179,3 +179,38 @@ def test_gui_stop_returns_during_launch_and_serializes_restart(cancel_restart):
     transport.close.assert_called_once()
     WizLightModernGUI._poll_sync_stop(widget, stopping)
     assert widget._start_screen_sync.call_count == (0 if cancel_restart else 1)
+
+
+@pytest.mark.asyncio
+async def test_delivery_counts_fast_and_fallback_errors():
+    from src.features.sync_transport import ScreenSyncUpdate
+
+    async def send(colors, level):
+        if "a" in colors:
+            raise OSError("no route")
+        return 1
+
+    sender = Mock(stats=[{"datagrams_sent": 5, "send_errors": 3, "dropped": 2}])
+    transport = ScreenSyncTransport(SimpleNamespace(set_screen_sync_map=send), Mock(), sender)
+    await transport._apply_update(ScreenSyncUpdate({"a": (1, 2, 3), "b": (4, 5, 6)}, {"a": 80, "b": 100}))
+    assert transport.delivery == {"datagrams_sent": 5, "send_errors": 5, "dropped": 2}
+    transport.close()
+
+
+@pytest.mark.parametrize(("monitor", "space"), [(0, "display-p3"), (1, "display-p3"), (2, "srgb"), (5, "display-p3")])
+def test_mac_auto_source_tracks_selected_capture_display(monkeypatch, monitor, space):
+    import platform
+    import sys
+
+    from src.core.config import ScreenSyncConfig
+    from src.features.screen_sync_v2 import resolve_auto_display_profile
+
+    quartz = SimpleNamespace(CGMainDisplayID=lambda: 42,
+                             CGGetActiveDisplayList=lambda *_: (0, [42, 63], 2),
+                             CGDisplayCopyColorSpace=lambda display: {42: "Display P3", 63: "sRGB"}[display])
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setitem(sys.modules, "CoreFoundation", SimpleNamespace(CFCopyDescription=str))
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    profile = resolve_auto_display_profile(ScreenSyncConfig(monitor=monitor))
+    assert profile["source_color_space"] == space
+    assert profile["hdr_tone_mapping"] is False
