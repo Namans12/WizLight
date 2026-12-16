@@ -133,26 +133,50 @@ def test_mapper_cache_rebuilds_when_a_key_input_changes(changed, monkeypatch):
     assert builds == [1]
 
 
+def _calibration_table(strength=0.45):
+    return BulbCalibrationTable(
+        key="k",
+        created_at="2026-01-01T00:00:00+00:00",
+        strength=strength,
+        samples=[
+            CalibrationSample(target_rgb=(i * 50, 40, 200 - i * 30), measured_rgb=(i * 45, 50, 190 - i * 28))
+            for i in range(5)
+        ],
+    )
+
+
+@pytest.mark.parametrize("slot", ["calibration", "tone_lut"])
+def test_mapper_cache_ignores_save_time_but_tracks_measurements(slot):
+    clear_lut_cache()
+    table = _calibration_table()
+    first = BulbGamutMapper(**{slot: table})
+    saved = table.to_dict()
+    saved["created_at"] = "2026-01-01T00:00:01+00:00"
+    reloaded = BulbCalibrationTable.from_dict(saved)
+    same = BulbGamutMapper(**{slot: reloaded})
+    assert same._lookup is first._lookup
+    assert same._gray_lookup is first._gray_lookup
+
+    # Replacing a reading in the same list must invalidate both cached arrays.
+    reloaded.samples[0] = CalibrationSample(target_rgb=(0, 40, 200), measured_rgb=(90, 50, 190))
+    changed = BulbGamutMapper(**{slot: reloaded})
+    assert changed._lookup is not first._lookup
+    assert changed._gray_lookup is not first._gray_lookup
+    assert not np.array_equal(changed._lookup, first._lookup)
+
+
 def test_mapper_cache_keys_calibration_and_tone_by_content(monkeypatch):
     clear_lut_cache()
-    samples = [
-        CalibrationSample(target_rgb=(i * 50, 40, 200 - i * 30), measured_rgb=(i * 45, 50, 190 - i * 28))
-        for i in range(5)
-    ]
-
-    def table(strength=0.45):
-        return BulbCalibrationTable(key="k", samples=list(samples), strength=strength)
-
     profile = BulbColorProfile(white_channels=1)
-    a = BulbGamutMapper(profile, calibration=table())
+    a = BulbGamutMapper(profile, calibration=_calibration_table())
     builds = []
     real = BulbGamutMapper._build_lookup
     monkeypatch.setattr(BulbGamutMapper, "_build_lookup", lambda self: builds.append(1) or real(self))
-    same = BulbGamutMapper(profile, calibration=table())  # equal content, new object
+    same = BulbGamutMapper(profile, calibration=_calibration_table())  # equal content, new object
     assert builds == [] and same._lookup is a._lookup
-    other = BulbGamutMapper(profile, calibration=table(strength=0.9))
+    other = BulbGamutMapper(profile, calibration=_calibration_table(strength=0.9))
     assert builds == [1] and other._lookup is not a._lookup
-    BulbGamutMapper(profile, calibration=table(), tone_lut=table())
+    BulbGamutMapper(profile, calibration=_calibration_table(), tone_lut=_calibration_table())
     assert builds == [1, 1]
     BulbGamutMapper(profile)  # no calibration: distinct from the calibrated tables
     assert builds == [1, 1, 1]

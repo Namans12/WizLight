@@ -27,8 +27,6 @@ Wide-gamut strategy
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -85,13 +83,14 @@ _lut_cache_lock = threading.Lock()
 _LUT_KEY_IGNORED_FIELDS = frozenset({"model_name", "mac"})
 
 
-def _table_fingerprint(table: Optional[BulbCalibrationTable]) -> Optional[str]:
-    """Content hash of a calibration table (None when absent)."""
+def _table_cache_key(table: Optional[BulbCalibrationTable]) -> Optional[tuple]:
+    """Snapshot the color inputs independently of timestamps and camera metadata."""
 
     if table is None:
         return None
-    payload = json.dumps(table.to_dict(), sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    # CalibrationSample is frozen. Copy the list into a tuple so replacing a
+    # reading later leaves existing keys intact and yields a new cache entry.
+    return table.strength, tuple(table.samples), table.neutral_white_payload
 
 
 def clear_lut_cache() -> None:
@@ -199,8 +198,8 @@ class BulbGamutMapper:
         return (
             _LUT_BUILD_VERSION,
             profile_items,
-            _table_fingerprint(self.calibration),
-            _table_fingerprint(self.tone_lut),
+            _table_cache_key(self.calibration),
+            _table_cache_key(self.tone_lut),
         )
 
     def _load_or_build_tables(self) -> tuple[np.ndarray, np.ndarray]:
