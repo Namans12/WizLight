@@ -7,7 +7,6 @@ import argparse
 import json
 import sys
 import time
-from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Optional
 
@@ -41,7 +40,8 @@ from src.features.screen_sync import (
     enhance_color,
     perceptual_color_distance,
 )
-from src.features.screen_sync_v2 import extract_cinematic_single_color
+from src.features.screen_sync_v2 import _trim_physical_orange, extract_cinematic_single_color
+from src.features.sync_transport import prepare_screen_sync_mapping
 
 
 def parse_args() -> argparse.Namespace:
@@ -292,10 +292,16 @@ def main() -> int:
         controller._tone_store = ToneCalibrationStore(base_dir=output_root / "_empty-tone")
     runner = BackgroundAsyncLoop()
     camera = None
+    cap = None
+    previous_state = None
+    sent_command = False
 
     try:
         startup_timeout = max(10.0, args.command_timeout)
-        profile = runner.run(controller.get_color_profile(args.ip), timeout=startup_timeout)
+        runner.run(prepare_screen_sync_mapping(controller, [args.ip], settings), timeout=startup_timeout)
+        mapper = controller._gamut_mappers[args.ip]
+        profile = mapper.profile
+        trim = profile.mixing_model == "physical" and settings.physical_color_trim
         saved_camera_index, saved_roi = load_saved_camera_settings(args.ip, profile.mac)
         camera_index = args.camera if args.camera is not None else saved_camera_index
         roi = parse_roi(args.roi) if args.roi else saved_roi
@@ -305,14 +311,9 @@ def main() -> int:
         if roi is None:
             raise RuntimeError("No ROI provided and no saved calibration ROI was found.")
 
-        previous_state = None
-        try:
-            previous_state = runner.run(controller.get_state(args.ip), timeout=startup_timeout)
-        except FutureTimeoutError:
-            print("Warning: timed out reading the current bulb state; skipping state restore.")
-        except Exception as exc:
-            print(f"Warning: could not read the current bulb state ({exc}); skipping state restore.")
-        mapper = controller._gamut_mappers[args.ip]
+        previous_state = runner.run(controller.get_state(args.ip), timeout=startup_timeout)
+        if previous_state is None or previous_state.is_on is None:
+            raise RuntimeError("Cannot read the initial bulb state. No colors sent.")
 
         scene_times, duration = detect_scene_times(
             video_path,
@@ -334,6 +335,7 @@ def main() -> int:
         stabilize_camera_feed(camera, duration_seconds=args.camera_stabilize_seconds, roi=roi)
         print(f"Video: {video_path}")
         print(f"Bulb: {args.ip} ({profile.model_name or 'unknown model'})")
+        print(f"Mixing model: {profile.mixing_model}, physical color trim: {trim}")
         print(f"Camera: {camera_index}")
         print(f"ROI: {roi}")
         print(f"Scenes: {scene_times}")
@@ -348,6 +350,10 @@ def main() -> int:
                 "mac": profile.mac,
             },
             "camera_index": camera_index,
+            "mixing_model": profile.mixing_model,
+            "physical_color_trim": trim,
+            "source_color_space": profile.source_color_space,
+            "device_profile": profile.device_profile,
             "roi": list(roi),
             "scenes": [],
         }
@@ -371,7 +377,9 @@ def main() -> int:
                 color_boost=adaptive_color_boost(extracted, settings.color_boost),
                 min_brightness=settings.min_brightness,
             )
-            payload = mapper.map_rgb(target)
+            # Score the original target, even when the lamp needs an orange correction.
+            drive = _trim_physical_orange(target) if trim else target
+            payload = mapper.map_rgb(drive)
 
             print(
                 f"[{index:02d}/{len(scene_times):02d}] t={scene_time:.1f}s "
@@ -379,9 +387,10 @@ def main() -> int:
                 end="",
                 flush=True,
             )
+            sent_command = True
             run_bulb_command(
                 runner,
-                lambda target=target: controller.set_screen_sync_rgb(args.ip, *target),
+                lambda drive=drive: controller.set_screen_sync_rgb(args.ip, *drive),
                 timeout=args.command_timeout,
                 retries=args.retries,
                 retry_delay=args.retry_delay,
@@ -397,6 +406,7 @@ def main() -> int:
                 "time_seconds": round(scene_time, 2),
                 "extracted_rgb": list(extracted),
                 "target_rgb": list(target),
+                "drive_rgb": list(drive),
                 "measured_rgb": list(measured),
                 "payload": list(payload),
                 "perceptual_error": round(error, 2),
@@ -412,8 +422,6 @@ def main() -> int:
                 error,
                 output_root / f"scene_{index:02d}_{int(scene_time * 10):04d}.png",
             )
-
-        cap.release()
 
         report["summary"] = {
             "scene_count": len(report["scenes"]),
@@ -442,11 +450,8 @@ def main() -> int:
             )
         return 0
     finally:
-        if camera is not None:
-            camera.release()
-            cv2.destroyAllWindows()
         try:
-            if "previous_state" in locals():
+            if sent_command and previous_state is not None:
                 restore_state(
                     runner,
                     controller,
@@ -456,12 +461,16 @@ def main() -> int:
                     retries=args.retries,
                     retry_delay=args.retry_delay,
                 )
-        except Exception:
-            pass
-        try:
-            runner.run(controller.close_async(), timeout=args.command_timeout)
         finally:
-            runner.shutdown()
+            try:
+                if cap is not None:
+                    cap.release()
+                if camera is not None:
+                    camera.release()
+                    cv2.destroyAllWindows()
+                runner.run(controller.close_async(), timeout=args.command_timeout)
+            finally:
+                runner.shutdown()
 
 
 if __name__ == "__main__":
