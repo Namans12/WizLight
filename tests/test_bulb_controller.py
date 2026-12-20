@@ -1,10 +1,28 @@
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
+from pywizlight.bulb import PilotParser
 
 from src.core.calibration import BulbCalibrationTable, CalibrationSample
 from src.core.bulb_controller import BulbController, BulbState, PRESETS, apply_preset
 from src.core.color_mapping import BulbColorProfile, BulbGamutMapper
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fields", "rgb", "kelvin"), [
+    ({"temp": 6500}, None, 6500),
+    ({"r": 0, "g": 25, "b": 0}, (0, 25, 0), None),
+])
+async def test_get_state_preserves_white_and_rgb_modes(fields, rgb, kelvin):
+    controller = BulbController()
+    ip = "192.0.2.1"
+    reply = PilotParser({"state": True, "dimming": 70, **fields})
+    controller._bulbs[ip] = SimpleNamespace(mac=None, updateState=AsyncMock(return_value=reply))
+    state = await controller.get_state(ip)
+    assert state.rgb == rgb
+    assert state.color_temp == kelvin
 
 
 @pytest.mark.parametrize("model", ["heuristic", "physical"])

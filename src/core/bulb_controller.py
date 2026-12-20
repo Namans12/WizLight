@@ -431,9 +431,11 @@ class BulbController:
         bulb = self._get_bulb(ip)
         state = await bulb.updateState()
         
-        rgb = None
-        if state.get_rgb() is not None:
-            rgb = state.get_rgb()
+        # pywizlight returns (None, None, None) in white-temperature mode.
+        # Normalize it so restoration uses the saved Kelvin setting.
+        rgb = state.get_rgb()
+        if rgb is not None and None in rgb:
+            rgb = None
         
         return BulbState(
             ip=ip,
