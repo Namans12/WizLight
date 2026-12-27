@@ -40,6 +40,9 @@ def test_rose_selection_follows_the_identified_lamp(window):
     assert window.rose_menu.isVisible()
     assert window.views["sync"].horizontalScrollBar().maximum() == 0
     assert not window.rose_menu.isEnabled()
+    window.white_menu.setCurrentIndex(1)
+    assert config.screen_sync.native_white_mac == "010203040506"
+    assert config.screen_sync.rose_trim_mac == ""
     window.setting("mixing_model", "physical")
     assert window.rose_menu.isEnabled()
     window.rose_menu.setCurrentIndex(1)

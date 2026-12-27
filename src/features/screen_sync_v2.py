@@ -2038,7 +2038,7 @@ class OptimizedScreenSync:
             out_brightness = int(round(smoothed / 5.0) * 5)
         else:
             self._smoothed_brightness.pop(key, None)
-            out_brightness = int(round(raw_brightness / 5.0) * 5)
+            out_brightness = int(raw_brightness)  # Preserve the exact fixed slider level.
         with self._stats_lock:
             self._output_brightness_by_key[key] = max(26, min(255, out_brightness))
 

@@ -630,7 +630,10 @@ class WizLightModernGUI(AnimationMixin):
         ctk.CTkLabel(color, text="Rose correction · RGBW light", anchor="w").pack(fill="x", padx=14)
         self.rose_menu = ctk.CTkOptionMenu(color, command=self._choose_rose_light)
         self.rose_menu.pack(fill="x", padx=14, pady=(0, 10))
-        self._refresh_rose_menu()
+        ctk.CTkLabel(color, text="Gray and white (6500 K)", anchor="w").pack(fill="x", padx=14)
+        self.white_menu = ctk.CTkOptionMenu(color, command=self._choose_white_light)
+        self.white_menu.pack(fill="x", padx=14, pady=(0, 10))
+        self._refresh_correction_menus()
 
         ctk.CTkLabel(overview, text="Sync Feel", anchor="w").pack(
             fill="x", padx=14, pady=(2, 4)
@@ -1133,12 +1136,21 @@ class WizLightModernGUI(AnimationMixin):
             )
         return "The proven default color mapping."
 
-    def _choose_rose_light(self, label):
-        self.config.screen_sync.rose_trim_mac = self.config.rose_trim_choices().get(label, "")
+    def _choose_white_light(self, label):
+        settings = self.config.screen_sync
+        settings.native_white_mac = self.config.correction_choices(settings.native_white_mac).get(label, "")
         self._queue_screen_sync_settings_save()
 
-    def _refresh_rose_menu(self):
-        options = self.config.rose_trim_choices()
+    def _choose_rose_light(self, label):
+        self.config.screen_sync.rose_trim_mac = self.config.correction_choices(self.config.screen_sync.rose_trim_mac).get(label, "")
+        self._queue_screen_sync_settings_save()
+
+    def _refresh_correction_menus(self):
+        selected = self.config.screen_sync.native_white_mac
+        whites = self.config.correction_choices(selected)
+        self.white_menu.configure(values=list(whites))
+        self.white_menu.set(next(name for name, key in whites.items() if key == selected))
+        options = self.config.correction_choices(self.config.screen_sync.rose_trim_mac)
         physical = self.mixing_model_labels.get(self.mixing_model_value.get()) == "physical"
         self.rose_menu.configure(values=list(options), state="normal" if physical else "disabled")
         self.rose_menu.set(next(name for name, key in options.items() if key == self.config.screen_sync.rose_trim_mac))
@@ -1147,7 +1159,7 @@ class WizLightModernGUI(AnimationMixin):
         self.mixing_model_hint.configure(text=self._mixing_model_hint_text())
         physical = self.mixing_model_labels.get(self.mixing_model_value.get()) == "physical"
         self.physical_color_trim_checkbox.configure(state="normal" if physical else "disabled")
-        self._refresh_rose_menu()
+        self._refresh_correction_menus()
         self._queue_screen_sync_settings_save()
 
     def _set_status(self, msg: str):
@@ -1422,7 +1434,7 @@ class WizLightModernGUI(AnimationMixin):
     def _update_bulb_status(self):
         self._sync_bulb_widgets()
         if hasattr(self, "rose_menu"):
-            self._refresh_rose_menu()
+            self._refresh_correction_menus()
         if hasattr(self, "header_bulbs_var"):
             self.header_bulbs_var.set(f"Bulbs: {len(self.config.bulbs)}")
         if hasattr(self, "header_monitor_var"):

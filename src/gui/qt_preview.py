@@ -368,6 +368,10 @@ class Preview(QMainWindow, DesktopActions):
         self.rose_menu.setMinimumContentsLength(20)
         self.rose_menu.setToolTip("For the selected single-white RGBW light in Physical mode (sRGB or Display P3)")
         self.rose_menu.setEnabled(settings.mixing_model == "physical")
+        self.white_menu = self.choice(advanced, "Gray and white (6500 K)", "native_white_mac", [])
+        self.white_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.white_menu.setMinimumContentsLength(20)
+        self.white_menu.setToolTip("Use this light's native daylight mode on neutral frames. Choose Off for calibrated RGBW.")
         self.floor = self.slider(advanced, "Dark scene floor", 10, 60, settings.min_brightness, str,
                                  lambda n: self.setting("min_brightness", n))
         self.floor.setEnabled(settings.brightness_mode == "follow")
@@ -598,12 +602,14 @@ class Preview(QMainWindow, DesktopActions):
             self.status.setText(str(error))
 
     def render_bulbs(self):
-        self.rose_menu.blockSignals(True)
-        self.rose_menu.clear()
-        for name, identity in self.config.rose_trim_choices().items():
-            self.rose_menu.addItem(name, identity)
-        self.rose_menu.setCurrentIndex(self.rose_menu.findData(self.config.screen_sync.rose_trim_mac))
-        self.rose_menu.blockSignals(False)
+        settings = self.config.screen_sync
+        for menu, selected in ((self.rose_menu, settings.rose_trim_mac), (self.white_menu, settings.native_white_mac)):
+            menu.blockSignals(True)
+            menu.clear()
+            for name, identity in self.config.correction_choices(selected).items():
+                menu.addItem(name, identity)
+            menu.setCurrentIndex(menu.findData(selected))
+            menu.blockSignals(False)
         self.rows = {}
         while self.lamps.count():
             widget = self.lamps.takeAt(0).widget()

@@ -8,9 +8,10 @@ import socket
 import threading
 import time
 from collections import deque
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, Mapping, NamedTuple, Optional, Sequence
 
 from ..core.frame_pacer import FramePacer
+from ..core.sync_payload import SyncPayload, WhiteMode
 
 WIZ_PORT = 38899
 DEFAULT_MAX_SEND_HZ = 28.0
@@ -92,6 +93,15 @@ def _clamp_channel(value: int) -> int:
     return max(0, min(255, int(value)))
 
 
+class WhiteState(NamedTuple):
+    kelvin: int
+    dimming: Optional[int]
+
+
+def _dimming(brightness: Optional[int]) -> Optional[int]:
+    return None if brightness is None else max(10, min(100, round(int(brightness) / 255 * 100)))
+
+
 def _normalize_payload(
     payload: tuple[int, ...],
     brightness: Optional[int],
@@ -101,20 +111,22 @@ def _normalize_payload(
 
     # Preserve the mapper's channel values: cache reuse must never change hue.
     channels = tuple(_clamp_channel(value) for value in payload)
-    dimming = None if brightness is None else max(10, min(100, round(int(brightness) / 255 * 100)))
+    dimming = _dimming(brightness)
     return channels, dimming
 
 
 def expected_pilot_state(
-    payload: tuple[int, ...],
+    payload: SyncPayload,
     brightness: Optional[int] = None,
 ) -> tuple:
     """The state a bulb should report after accepting this payload.
 
-    Returns ``(state, r, g, b, c, w, dimming)``; an all-zero payload turns the
+    Returns WhiteState for native white, otherwise ``(state, r, g, b, c, w, dimming)``; an all-zero payload turns the
     bulb off, after which only ``state`` is meaningful.
     """
 
+    if isinstance(payload, WhiteMode):
+        return WhiteState(payload.value, _dimming(brightness))
     channels, dimming = _normalize_payload(payload, brightness)
     if not any(channels):
         return (False, 0, 0, 0, 0, 0, None)
@@ -129,6 +141,14 @@ def expected_pilot_state(
 def pilot_state_matches(result: Mapping, expected: tuple) -> bool:
     """Whether a getPilot result shows the state from expected_pilot_state()."""
 
+    if isinstance(expected, WhiteState):
+        try:
+            return (
+                result.get("state") is True and int(result.get("temp")) == expected.kelvin
+                and (expected.dimming is None or abs(int(result.get("dimming")) - expected.dimming) <= 1)
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
     state, r, g, b, c, w, dimming = expected
     if not isinstance(result.get("state"), bool) or result["state"] != state:
         return False
@@ -144,10 +164,15 @@ def pilot_state_matches(result: Mapping, expected: tuple) -> bool:
 
 
 def encode_set_pilot_payload(
-    payload: tuple[int, ...],
+    payload: SyncPayload,
     brightness: Optional[int] = None,
 ) -> bytes:
-    """Encode an RGBW/RGBWW WiZ setPilot packet with explicit white channels."""
+    """Encode a native white or explicit RGBW/RGBWW WiZ setPilot packet."""
+
+    if isinstance(payload, WhiteMode):
+        level = _dimming(brightness)
+        dim = b"" if level is None else _FMT_DIM % level
+        return b'{"method":"setPilot","params":{"state":true,"temp":%d%s}}' % (payload.value, dim)
 
     channels, dimming = _normalize_payload(payload, brightness)
     key = (channels, dimming)
@@ -813,7 +838,7 @@ class FastBulbSenderPool:
 
     def send_payload_map(
         self,
-        payloads_by_ip: dict[str, tuple[int, ...]],
+        payloads_by_ip: dict[str, SyncPayload],
         brightness: Optional[int] | Mapping[str, int] = None,
     ) -> None:
         """Queue one payload per bulb; brightness may be shared or per bulb."""

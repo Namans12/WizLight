@@ -74,7 +74,7 @@ async def test_mapping_preparation_forwards_selected_profile_and_model(monkeypat
     await prepare_screen_sync_mapping(Controller(), ["lamp"], settings)
     assert calls == [(["lamp"], {
         "source_color_space": "display-p3", "device_profile": "mac",
-        "cool_mix_bias": 0.05, "mixing_model": "physical", "rose_trim_mac": "",
+        "cool_mix_bias": 0.05, "mixing_model": "physical", "rose_trim_mac": "", "native_white_mac": "",
     })]
 
 

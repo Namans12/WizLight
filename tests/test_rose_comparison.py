@@ -14,6 +14,8 @@ from src.core.bulb_controller import BulbController
 from src.core.color_mapping import BulbColorProfile, BulbGamutMapper
 from src.core.config import BulbConfig, Config, ScreenSyncConfig
 from src.features import sync_transport
+from src.core.sync_payload import WhiteMode
+from src.features.fast_udp_sender import encode_set_pilot_payload, expected_pilot_state, pilot_state_matches
 
 MAC = "010203040506"
 ROSE = (255, 100, 108)
@@ -59,6 +61,17 @@ async def test_mac_opt_in_and_rebuild(monkeypatch, tmp_path):
         return [controller.map_screen_sync_payload_cached(ip, *ROSE) for ip in (MAC, other)]
 
     plain = await mapped(settings)
+    baseline = controller.map_screen_sync_payload_cached(MAC, 255, 255, 255)
+    white = replace(settings, native_white_mac="01:02:03:04:05:06")
+    assert await mapped(white) == plain
+    payloads = controller.map_screen_sync_payloads_cached({MAC: (255, 254, 255), other: (255, 255, 255)})
+    assert payloads == {MAC: WhiteMode.DAYLIGHT, other: baseline}
+    for rgb in [(0, 0, 0), (40, 40, 40), (255, 235, 215), (0, 255, 0)]:
+        assert controller.map_screen_sync_payload_cached(MAC, *rgb) == controller.map_screen_sync_payload_cached(other, *rgb)
+    builder = await controller._build_screen_sync_builder(MAC, 255, 255, 255, brightness=200)
+    assert builder.pilot_params == {"temp": 6500, "dimming": 78}
+    assert await mapped(settings) == plain
+    assert controller.map_screen_sync_payload_cached(MAC, 255, 255, 255) == baseline
     settings.rose_trim_mac = "01:02:03:04:05:06"
     file = tmp_path / "config.json"
     Config(screen_sync=settings, _config_path=file).save()
@@ -74,6 +87,16 @@ async def test_mac_opt_in_and_rebuild(monkeypatch, tmp_path):
         assert not controller._gamut_mappers[MAC].profile.rose_trim
         if "rose_trim_mac" in option:
             assert actual == plain
+
+
+@pytest.mark.parametrize("level, percent", [(200, 78), (102, 40), (255, 100), (26, 10)])
+def test_gray_native_white_delivery(level, percent):
+    packet = json.loads(encode_set_pilot_payload(WhiteMode.DAYLIGHT, level))
+    assert packet == {"method": "setPilot", "params": {"state": True, "temp": 6500, "dimming": percent}}
+    expected = expected_pilot_state(WhiteMode.DAYLIGHT, level)
+    assert pilot_state_matches(packet["params"], expected)
+    for wrong in ({"state": False}, {"temp": 2700}, {"temp": None}, {"dimming": 66}, {"dimming": None}):
+        assert not pilot_state_matches({**packet["params"], **wrong}, expected)
 
 
 @pytest.fixture(scope="module")

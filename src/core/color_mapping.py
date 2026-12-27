@@ -154,6 +154,7 @@ class BulbColorProfile:
     # bulb_physical_model.py for the model and its stated assumptions.
     mixing_model: str = "heuristic"
     rose_trim: bool = False
+    native_white: bool = False
 
     @property
     def white_ratio(self) -> float:

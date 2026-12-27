@@ -14,6 +14,7 @@ from .calibration import (
 )
 from .color_mapping import BulbColorProfile, BulbGamutMapper
 from .device_identity import hardware_mac, mac_identity
+from .sync_payload import SyncPayload, WhiteMode
 from .network import LIMITED_BROADCAST, discover_wiz_bulbs
 from .wiz_profile_metadata import parse_wiz_profile_hints
 
@@ -86,6 +87,7 @@ class BulbController:
         self._screen_sync_cool_mix_bias = 0.0
         self._screen_sync_mixing_model = "heuristic"
         self._rose_trim_mac = None
+        self._native_white_mac = None
     
     async def discover(self, broadcast_space: Optional[str] = None) -> list[dict]:
         """
@@ -177,6 +179,11 @@ class BulbController:
             device_profile=self._screen_sync_device_profile,
             cool_mix_bias=self._screen_sync_cool_mix_bias,
             mixing_model=self._screen_sync_mixing_model,
+            native_white=(
+                self._native_white_mac is not None
+                and self._native_white_mac == hardware_mac(system_result.get("mac"))
+                and hints.white_channels > 0
+            ),
             rose_trim=(
                 self._rose_trim_mac is not None
                 and self._rose_trim_mac == mac_identity(system_result.get("mac") or bulb.mac)
@@ -203,6 +210,7 @@ class BulbController:
                 cool_mix_bias=profile.cool_mix_bias,
                 mixing_model=profile.mixing_model,
                 rose_trim=profile.rose_trim,
+                native_white=profile.native_white,
             )
         self._gamut_mappers[ip] = BulbGamutMapper(
             profile,
@@ -313,6 +321,7 @@ class BulbController:
         cool_mix_bias: float = 0.0,
         mixing_model: str = "heuristic",
         rose_trim_mac: str = "",
+        native_white_mac: str = "",
     ) -> None:
         """Preload per-bulb screen-sync mappers for synchronous real-time sends."""
 
@@ -326,12 +335,14 @@ class BulbController:
             normalized_mixing_model = "heuristic"
 
         selected_mac = hardware_mac(rose_trim_mac)
+        white_mac = hardware_mac(native_white_mac)
         rebuild = (
             normalized_space != self._screen_sync_source_color_space
             or normalized_profile != self._screen_sync_device_profile
             or abs(bias - self._screen_sync_cool_mix_bias) > 1e-6
             or normalized_mixing_model != self._screen_sync_mixing_model
             or selected_mac != self._rose_trim_mac
+            or white_mac != self._native_white_mac
         )
         if rebuild:
             self._screen_sync_source_color_space = normalized_space
@@ -339,6 +350,7 @@ class BulbController:
             self._screen_sync_cool_mix_bias = bias
             self._screen_sync_mixing_model = normalized_mixing_model
             self._rose_trim_mac = selected_mac
+            self._native_white_mac = white_mac
             # The display and model are shared by every cached mapper, including
             # temporarily deselected lights that may come back next session.
             self.invalidate_screen_sync_mapping()
@@ -369,7 +381,7 @@ class BulbController:
         r: int,
         g: int,
         b: int,
-    ) -> Optional[tuple[int, ...]]:
+    ) -> Optional[SyncPayload]:
         """Map RGB to a cached bulb payload without async IO."""
 
         mapper = self._gamut_mappers.get(ip)
@@ -378,15 +390,19 @@ class BulbController:
         r, g, b = max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b))
         if max(r, g, b) == 0:
             return (0, 0, 0, 0, 0) if mapper.profile.white_channels > 1 else (0, 0, 0, 0)
+        # Screen sync normalizes hue to full drive and sends scene brightness
+        # separately. Keep dim raw inputs, black and tinted pastels on the LUT.
+        if mapper.profile.native_white and max(r, g, b) >= 250 and max(r, g, b) - min(r, g, b) <= 4:
+            return WhiteMode.DAYLIGHT
         return mapper.map_rgb((r, g, b))
 
     def map_screen_sync_payloads_cached(
         self,
         colors_by_ip: dict[str, tuple[int, int, int]],
-    ) -> dict[str, tuple[int, ...]]:
-        """Map per-bulb RGB colors to cached WiZ RGBW/RGBWW payloads."""
+    ) -> dict[str, SyncPayload]:
+        """Map per-bulb RGB colors to cached WiZ commands."""
 
-        payloads: dict[str, tuple[int, ...]] = {}
+        payloads: dict[str, SyncPayload] = {}
         for ip, color in colors_by_ip.items():
             payload = self.map_screen_sync_payload_cached(ip, color[0], color[1], color[2])
             if payload is not None:
@@ -500,12 +516,15 @@ class BulbController:
 
     def _build_exact_sync_payload_builder(
         self,
-        payload: tuple[int, ...],
+        payload: SyncPayload,
         brightness: Optional[int] = None,
     ) -> PilotBuilder:
         """Build a direct RGBW/RGBWW payload without additional mapping layers."""
 
-        params = {"rgbw": payload} if len(payload) == 4 else {"rgbww": payload}
+        if isinstance(payload, WhiteMode):
+            params = {"colortemp": payload.value}
+        else:
+            params = {"rgbw": payload} if len(payload) == 4 else {"rgbww": payload}
         if brightness is not None:
             params["brightness"] = brightness
         return PilotBuilder(**params)
@@ -528,7 +547,9 @@ class BulbController:
             mapper = BulbGamutMapper(profile, calibration=calibration, tone_lut=tone_lut)
             self._gamut_mappers[ip] = mapper
 
-        payload = mapper.map_rgb((r, g, b))
+        payload = self.map_screen_sync_payload_cached(ip, r, g, b)
+        if payload is None:
+            raise RuntimeError("Screen sync mapper unavailable")
         return self._build_exact_sync_payload_builder(payload, brightness)
     
     async def set_rgb(self, ip: str, r: int, g: int, b: int, brightness: Optional[int] = None) -> None:
@@ -577,7 +598,7 @@ class BulbController:
     async def set_screen_sync_payload(
         self,
         ip: str,
-        payload: tuple[int, ...],
+        payload: SyncPayload,
         brightness: Optional[int] = None,
     ) -> None:
         """Set a precomputed bulb-aware sync payload directly."""

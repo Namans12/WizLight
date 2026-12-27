@@ -937,6 +937,16 @@ def test_extract_colors_normalizes_and_sets_dimming_follow():
     assert bright_engine.output_brightness > engine.output_brightness
 
 
+def test_fixed_level_preserves_slider_percentage_for_bright_and_dark_greens():
+    engine = OptimizedScreenSync(
+        lambda _: None,
+        OptimizedCaptureConfig(brightness_mode="constant", sync_brightness=102),
+    )
+    for level in (255, 50, 210):
+        assert engine._extract_colors(_frame((0, level, 0)))
+        assert engine.output_brightness == 102  # Exactly 40%, no scene quantization.
+
+
 def test_extract_colors_constant_mode_pins_brightness_and_holds_on_black():
     engine = OptimizedScreenSync(
         lambda _: None,

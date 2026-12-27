@@ -127,9 +127,11 @@ class ScreenSyncConfig:
     keep_awake: bool = True
     # Opt in only for the identified bulb after a controlled A/B recording.
     rose_trim_mac: str = ""
+    native_white_mac: str = ""
 
     def __post_init__(self) -> None:
         self.keep_awake = bool(self.keep_awake)
+        self.native_white_mac = hardware_mac(self.native_white_mac) or ""
         self.rose_trim_mac = hardware_mac(self.rose_trim_mac) or ""
         self.mode = self.mode if self.mode in SCREEN_SYNC_MODES else "single"
         self.fps = max(4, min(60, int(self.fps)))
@@ -324,13 +326,13 @@ class Config:
     def screen_sync_bulbs(self) -> list[BulbConfig]:
         return [bulb for bulb in self.bulbs if bulb.screen_sync_enabled]
 
-    def rose_trim_choices(self) -> dict[str, str]:
+    def correction_choices(self, selected: str) -> dict[str, str]:
         options = {"Off": ""}
         for bulb in self.bulbs:
             if identity := hardware_mac(bulb.mac):
                 options[f"{bulb.name} ({bulb.ip})"] = identity
-        if self.screen_sync.rose_trim_mac not in options.values():
-            options["Saved light (unavailable)"] = self.screen_sync.rose_trim_mac
+        if selected not in options.values():
+            options["Saved light (unavailable)"] = selected
         return options
 
     def set_bulb_screen_sync(self, ip: str, enabled: bool) -> bool:
