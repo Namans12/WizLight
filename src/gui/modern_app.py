@@ -583,11 +583,11 @@ class WizLightModernGUI(AnimationMixin):
             settings,
             "Dark Scene Floor",
             str(self.min_brightness_value.get()),
-            10,
+            0,
             60,
             self._on_min_brightness_change,
             self.min_brightness_value.get(),
-            50,
+            60,
         )
 
         ctk.CTkLabel(color, text="Color Source", anchor="w").pack(

@@ -348,10 +348,17 @@ def _neutral_strength(avg_saturation: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
-def _brightness_factor(avg_value: float) -> float:
-    """Scene value (avg max-channel) → output brightness factor, full 0..1 span."""
-
-    return max(0.0, min(1.0, avg_value)) ** _BRIGHTNESS_FOLLOW_GAMMA
+def _brightness_factor(avg_value: float, floor: int = 20) -> float:
+    """Reduce shadow lift only in the new low end of the floor slider."""
+    value = max(0.0, min(1.0, avg_value))
+    lifted = value ** _BRIGHTNESS_FOLLOW_GAMMA
+    if floor >= 10 or value >= 0.62:
+        return lifted
+    # At zero, shadows follow the input directly. Ease back into the
+    # original curve across the midtones. Match Android DimmingPolicy.
+    t = max(0.0, (value - 0.32) / 0.30)
+    lift = t * t * (3.0 - 2.0 * t)
+    return lifted + (value - lifted) * (1.0 - lift) * (1.0 - max(0, floor) / 10.0)
 
 
 def _apply_content_adaptation(
@@ -1880,7 +1887,6 @@ class OptimizedScreenSync:
         # Scene-level content adaptation (B&W / dim-scene handling).
         avg_saturation, avg_luma, avg_value = memo["scene"]
         neutral = _neutral_strength(avg_saturation)
-        brightness = _brightness_factor(avg_value)
         follow = self.config.brightness_mode == "follow"
         self._last_neutral = neutral
         with self._stats_lock:
@@ -1893,14 +1899,16 @@ class OptimizedScreenSync:
         # dimming is pinned so only hue/saturation track the screen. The final
         # value is set after extraction (see _finalize_output_brightness) so
         # near-black colors can taper the output instead of flashing white.
-        floor_frac = max(10, min(60, int(self.config.min_brightness))) / 255.0
+        floor = max(0, min(60, int(self.config.min_brightness)))
+        floor_frac = floor / 255.0
 
-        def raw_level(value_factor: float) -> float:
+        def raw_level(value: float) -> float:
             if follow:
+                value_factor = _brightness_factor(value, floor)
                 return 255.0 * (floor_frac + (1.0 - floor_frac) * value_factor)
             return float(self.config.sync_brightness)
 
-        raw_brightness = raw_level(brightness)
+        raw_brightness = raw_level(avg_value)
 
         # A genuinely black frame: in follow mode the bulb turns OFF (payload
         # of zeros encodes state:false in the sender) — but only after the
@@ -1994,7 +2002,7 @@ class OptimizedScreenSync:
             return {}
         for region, color in colors.items():
             self._finalize_output_brightness(
-                raw_level(_brightness_factor(region_values.get(region, avg_value))),
+                raw_level(region_values.get(region, avg_value)),
                 follow,
                 max(color),
                 region,

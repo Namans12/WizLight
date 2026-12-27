@@ -53,6 +53,8 @@ If discovery fails, check guest Wi-Fi isolation and local UDP traffic on ports `
 
 **Brightness** follows the picture by default. On desktop, choose **Screen Sync → Overview → Brightness Mode → Constant** to set a fixed level. On Android and TV, turn off **Follow scene brightness** and set **Fixed brightness (%)**. A fixed level keeps the dimming command steady. Different hues can still look brighter or darker.
 
+**For darker shadows**, use Follow video and move **Dark Scene Floor** to 0 on desktop, or set **Minimum brightness** to 0 on Android and TV. Try 5 for a gentler change. Zero lets dark shades follow the image more closely. The bulb still has a minimum dimming level. Settings from 10 to 60 keep their previous behavior.
+
 **Neutral scenes** can use a light’s native daylight mode on desktop. Under **Color & capture**, choose a saved light for **Gray and white (6500 K)** if gray looks tinted. Use a bulb that supports 6500 K. Choose **Off** to restore the usual color mapping. This setting leaves the saved calibration and rose correction intact.
 
 **Protected video** can appear blank during screen sharing. WizLight holds the last colour on blank captures. Visible menus and overlays can still affect the lights. Stop sync to suspend updates.

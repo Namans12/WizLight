@@ -169,9 +169,10 @@ def test_verified_zone_sync_start_mapping_hold_and_shutdown(window, monkeypatch)
     ]
 
 
-def test_preview_tuning_survives_reload_and_reaches_capture(window):
+@pytest.mark.parametrize("floor", [0, 55])
+def test_preview_tuning_survives_reload_and_reaches_capture(window, floor):
     window.fps.setValue(12)
-    window.floor.setValue(55)
+    window.floor.setValue(floor)
     window.setting("smoothing", .47)
     window.setting("color_boost", 1.6)
     window.setting("ignore_letterbox", False)
@@ -181,8 +182,8 @@ def test_preview_tuning_survives_reload_and_reaches_capture(window):
     assert (capture.fps, capture.min_fps, capture.max_fps) == (12, 6, 12)
     assert (capture.smoothing, capture.color_boost) == (.47, 1.6)
     assert not capture.ignore_letterbox
-    assert capture.min_brightness == 55
-    assert (window.floor.minimum(), window.floor.maximum()) == (10, 60)
+    assert capture.min_brightness == floor
+    assert (window.floor.minimum(), window.floor.maximum()) == (0, 60)
 
 
 def two_lights(window):

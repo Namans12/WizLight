@@ -60,6 +60,14 @@ void main() {
     }
   });
 
+  test('zero shadow lift survives startup and live updates', () {
+    const settings = SyncSettings(minBrightness: 0);
+    final saved = SyncSettings.fromJson(settings.toJson());
+    expect(saved.toMethodArgs(bulbs)['minBrightness'], 0);
+    expect(saved.toLiveArgs()['minBrightness'], 0);
+    expect(const SyncSettings().minBrightness, 20);
+  });
+
   test('settings survive a save / load round trip', () {
     const tuned = SyncSettings(
       mode: 'zones',

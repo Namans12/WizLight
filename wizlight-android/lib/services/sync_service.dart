@@ -166,7 +166,7 @@ class SyncSettings {
               .contains(json['colorAlgorithm'])
           ? json['colorAlgorithm'] as String
           : 'auto',
-      minBrightness: number('minBrightness', 20).toInt().clamp(10, 60),
+      minBrightness: number('minBrightness', 20).toInt().clamp(0, 60),
       minColorDelta: number('minColorDelta', 8).toInt().clamp(2, 48),
       adaptiveFps: flag('adaptiveFps', true),
       predictiveSmoothing: flag('predictiveSmoothing', true),

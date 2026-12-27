@@ -372,7 +372,7 @@ class Preview(QMainWindow, DesktopActions):
         self.white_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.white_menu.setMinimumContentsLength(20)
         self.white_menu.setToolTip("Use this light's native daylight mode on neutral frames. Choose Off for calibrated RGBW.")
-        self.floor = self.slider(advanced, "Dark scene floor", 10, 60, settings.min_brightness, str,
+        self.floor = self.slider(advanced, "Dark scene floor", 0, 60, settings.min_brightness, str,
                                  lambda n: self.setting("min_brightness", n))
         self.floor.setEnabled(settings.brightness_mode == "follow")
         flags = [("predictive_smoothing", "Predictive smoothing"),

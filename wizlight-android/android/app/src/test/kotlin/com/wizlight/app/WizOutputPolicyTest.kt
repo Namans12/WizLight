@@ -11,6 +11,17 @@ class WizOutputPolicyTest {
         assertEquals(26, DimmingPolicy().value(0.02, 20, 8, true))
         assertEquals(255, DimmingPolicy().value(0.0, 20, 0, false))
     }
+    @Test fun lowFloorTracksDarkGraysAndGreensAndLeavesFixedLevelAlone() {
+        for ((value, expected) in listOf(50 to 50, 80 to 80, 166 to 190, 220 to 230, 255 to 255)) {
+            assertEquals(expected, DimmingPolicy().value(value / 255.0, 0, value, true))
+            assertEquals(102, DimmingPolicy().value(value / 255.0, 0, value, false, 40))
+        }
+        val zones = mapOf("left" to (50 / 255.0 to 50), "right" to (1.0 to 255))
+        assertEquals(mapOf("left" to 50, "right" to 255), ZoneDimming().update(zones, 0, true))
+        assertEquals(110, DimmingPolicy().value(50 / 255.0, 43, 50, true))
+        assertEquals(135, DimmingPolicy().value(80 / 255.0, 43, 80, true))
+    }
+
     @Test fun packetIncludesWhitesAndGlobalDimmingButOffDoesNot() {
         val packet = WizOutputPolicy.packet(intArrayOf(8, 16, 24, 32, 40), 102)
         assertTrue(packet.contains("\"c\":32,\"w\":40,\"dimming\":40"))

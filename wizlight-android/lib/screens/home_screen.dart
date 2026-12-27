@@ -1662,10 +1662,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _buildSlider(
               label: 'Minimum brightness',
               enabled: _settings.brightnessFollow,
-              value: _settings.minBrightness.clamp(10, 60).toDouble(),
-              min: 10,
+              value: _settings.minBrightness.clamp(0, 60).toDouble(),
+              min: 0,
               max: 60,
-              divisions: 10,
+              divisions: 12,
               settingsForValue: (value) =>
                   _settings.copyWith(minBrightness: value.round()),
             ),

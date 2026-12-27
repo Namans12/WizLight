@@ -12,8 +12,17 @@ class DimmingPolicy {
             previous = null
             return (fixedBrightness.coerceIn(10, 100) * 255.0 / 100).roundToInt()
         }
-        val floorFraction = floor.coerceIn(10, 60) / 255.0
-        var raw = 255.0 * (floorFraction + (1.0 - floorFraction) * avgValue.coerceIn(0.0, 1.0).pow(0.7))
+        val level = floor.coerceIn(0, 60)
+        val floorFraction = level / 255.0
+        val value = avgValue.coerceIn(0.0, 1.0)
+        var factor = value.pow(0.7)
+        // Match desktop _brightness_factor. Preserve every previous slider value.
+        if (level < 10 && value < 0.62) {
+            val t = maxOf(0.0, (value - 0.32) / 0.30)
+            val lift = t * t * (3.0 - 2.0 * t)
+            factor += (value - factor) * (1.0 - lift) * (1.0 - level / 10.0)
+        }
+        var raw = 255.0 * (floorFraction + (1.0 - floorFraction) * factor)
         if (peak < 48) raw *= peak.coerceAtLeast(0) / 48.0
         val smoothed = previous?.let { it + (raw - it) * 0.35 } ?: raw
         previous = smoothed

@@ -140,7 +140,7 @@ class ScreenSyncConfig:
         self.sample_size = max(16, min(96, int(self.sample_size)))
         self.edge_weight = max(1.0, min(2.5, float(self.edge_weight)))
         self.color_boost = max(1.0, min(2.0, float(self.color_boost)))
-        self.min_brightness = max(10, min(60, int(self.min_brightness)))
+        self.min_brightness = max(0, min(60, int(self.min_brightness)))
         self.min_color_delta = max(1, min(255, int(self.min_color_delta)))
         self.bulb_layout = {
             ip: region

@@ -937,6 +937,32 @@ def test_extract_colors_normalizes_and_sets_dimming_follow():
     assert bright_engine.output_brightness > engine.output_brightness
 
 
+def test_low_floor_preserves_old_curve_and_stays_monotonic():
+    from src.features.screen_sync_v2 import _brightness_factor
+
+    values = [n / 255 for n in range(256)]
+    for floor in (0, 5, 9, 10, 20, 43, 60):
+        levels = [_brightness_factor(v, floor) for v in values]
+        assert levels == sorted(levels)
+        for value, level in zip(values, levels):
+            if floor >= 10 or value >= 0.62:
+                assert level == value ** 0.7
+
+
+@pytest.mark.parametrize("rgb, expected", [((80, 80, 80), 80), ((0, 50, 0), 50), ((0, 255, 0), 255)])
+def test_low_floor_dims_shadows_without_recoloring(rgb, expected):
+    def extract(floor):
+        engine = OptimizedScreenSync(
+            lambda _: None, OptimizedCaptureConfig(brightness_mode="follow", min_brightness=floor),
+        )
+        return engine._extract_colors(_frame(rgb)), engine.output_brightness
+
+    previous, old_level = extract(43)
+    current, level = extract(0)
+    assert level == expected <= old_level
+    assert current == previous
+
+
 def test_fixed_level_preserves_slider_percentage_for_bright_and_dark_greens():
     engine = OptimizedScreenSync(
         lambda _: None,
