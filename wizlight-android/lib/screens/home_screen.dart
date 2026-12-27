@@ -1364,6 +1364,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (verifiedMac(bulb.toJson()) != null)
+          FocusRing(
+            child: CheckboxListTile(
+              title: Text(widget.isTelevision && _bulbs.length > 1
+                  ? 'Rose correction for ${bulb.name}'
+                  : 'Rose correction'),
+              subtitle: const Text('Reduce purple in muted pinks on RGBW lights'),
+              controlAffinity: ListTileControlAffinity.leading,
+              value: bulb.roseTrim,
+              onChanged: (value) => _saveBulbs([
+                for (final item in _bulbs)
+                  item.ip == bulb.ip ? item.copyWith(roseTrim: value) : item,
+              ]),
+            ),
+          ),
       ]),
     );
   }

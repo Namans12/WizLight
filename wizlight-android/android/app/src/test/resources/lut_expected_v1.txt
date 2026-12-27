@@ -18,6 +18,9 @@ wiz_rgbcw_lut_v1.bin 10 200 120 -> 9 189 120 0 0
 wiz_rgbcw_lut_v1.bin 180 20 90 -> 166 18 90 0 0
 wiz_rgbcw_lut_v1.bin 255 200 160 -> 235 189 160 0 0
 wiz_rgbcw_lut_v1.bin 13 77 251 -> 11 72 251 0 0
+wiz_rgbcw_lut_v1.bin 255 100 108 -> 235 94 108 0 0
+wiz_rgbcw_lut_v1.bin 255 105 125 -> 235 98 125 0 0
+wiz_rgbcw_lut_v1.bin 255 119 110 -> 235 112 110 0 0
 wiz_rgbcw_physical_lut_v1.bin 0 0 0 -> 0 0 0 0 0
 wiz_rgbcw_physical_lut_v1.bin 255 255 255 -> 0 18 0 255 2
 wiz_rgbcw_physical_lut_v1.bin 128 128 128 -> 0 4 0 55 0
@@ -38,6 +41,9 @@ wiz_rgbcw_physical_lut_v1.bin 10 200 120 -> 0 147 3 43 0
 wiz_rgbcw_physical_lut_v1.bin 180 20 90 -> 116 0 27 0 18
 wiz_rgbcw_physical_lut_v1.bin 255 200 160 -> 0 7 1 181 255
 wiz_rgbcw_physical_lut_v1.bin 13 77 251 -> 0 76 246 9 0
+wiz_rgbcw_physical_lut_v1.bin 255 100 108 -> 255 0 44 0 112
+wiz_rgbcw_physical_lut_v1.bin 255 105 125 -> 255 0 67 0 131
+wiz_rgbcw_physical_lut_v1.bin 255 119 110 -> 255 0 51 0 179
 wiz_rgbw_physical_lut_v1.bin 0 0 0 -> 0 0 0 0
 wiz_rgbw_physical_lut_v1.bin 255 255 255 -> 0 255 180 181
 wiz_rgbw_physical_lut_v1.bin 128 128 128 -> 0 55 39 39
@@ -58,6 +64,9 @@ wiz_rgbw_physical_lut_v1.bin 10 200 120 -> 0 147 25 23
 wiz_rgbw_physical_lut_v1.bin 180 20 90 -> 116 0 27 18
 wiz_rgbw_physical_lut_v1.bin 255 200 160 -> 0 112 83 255
 wiz_rgbw_physical_lut_v1.bin 13 77 251 -> 0 82 246 6
+wiz_rgbw_physical_lut_v1.bin 255 100 108 -> 255 0 44 114
+wiz_rgbw_physical_lut_v1.bin 255 105 125 -> 255 0 67 132
+wiz_rgbw_physical_lut_v1.bin 255 119 110 -> 255 0 51 182
 wiz_rgb_physical_lut_v1.bin 0 0 0 -> 0 0 0 0
 wiz_rgb_physical_lut_v1.bin 255 255 255 -> 163 255 100 0
 wiz_rgb_physical_lut_v1.bin 128 128 128 -> 35 55 22 0
@@ -78,3 +87,29 @@ wiz_rgb_physical_lut_v1.bin 10 200 120 -> 35 147 23 0
 wiz_rgb_physical_lut_v1.bin 180 20 90 -> 116 23 24 0
 wiz_rgb_physical_lut_v1.bin 255 200 160 -> 240 255 65 0
 wiz_rgb_physical_lut_v1.bin 13 77 251 -> 11 91 246 0
+wiz_rgb_physical_lut_v1.bin 255 100 108 -> 255 99 36 0
+wiz_rgb_physical_lut_v1.bin 255 105 125 -> 255 107 47 0
+wiz_rgb_physical_lut_v1.bin 255 119 110 -> 255 124 37 0
+wiz_rgbw_rose_lut_v1.bin 0 0 0 -> 0 0 0 0
+wiz_rgbw_rose_lut_v1.bin 255 255 255 -> 0 255 180 181
+wiz_rgbw_rose_lut_v1.bin 128 128 128 -> 0 55 39 39
+wiz_rgbw_rose_lut_v1.bin 40 40 40 -> 0 5 4 4
+wiz_rgbw_rose_lut_v1.bin 200 190 180 -> 0 145 98 120
+wiz_rgbw_rose_lut_v1.bin 255 0 0 -> 255 3 0 21
+wiz_rgbw_rose_lut_v1.bin 0 255 0 -> 0 255 2 40
+wiz_rgbw_rose_lut_v1.bin 0 0 255 -> 0 52 255 0
+wiz_rgbw_rose_lut_v1.bin 255 255 0 -> 121 255 0 65
+wiz_rgbw_rose_lut_v1.bin 0 255 255 -> 0 255 122 36
+wiz_rgbw_rose_lut_v1.bin 255 0 255 -> 205 0 255 53
+wiz_rgbw_rose_lut_v1.bin 255 128 0 -> 255 105 0 43
+wiz_rgbw_rose_lut_v1.bin 255 140 5 -> 255 126 0 51
+wiz_rgbw_rose_lut_v1.bin 200 150 40 -> 127 147 0 101
+wiz_rgbw_rose_lut_v1.bin 90 60 30 -> 2 3 1 26
+wiz_rgbw_rose_lut_v1.bin 30 80 200 -> 0 64 147 8
+wiz_rgbw_rose_lut_v1.bin 10 200 120 -> 0 147 25 23
+wiz_rgbw_rose_lut_v1.bin 180 20 90 -> 116 0 27 18
+wiz_rgbw_rose_lut_v1.bin 255 200 160 -> 0 112 83 255
+wiz_rgbw_rose_lut_v1.bin 13 77 251 -> 0 82 246 6
+wiz_rgbw_rose_lut_v1.bin 255 100 108 -> 255 0 35 112
+wiz_rgbw_rose_lut_v1.bin 255 105 125 -> 255 0 59 131
+wiz_rgbw_rose_lut_v1.bin 255 119 110 -> 255 0 46 180

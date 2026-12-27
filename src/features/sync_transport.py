@@ -39,6 +39,7 @@ async def prepare_screen_sync_mapping(controller, ips, settings) -> None:
         device_profile="generic" if profile in (None, "", "auto") else profile,
         cool_mix_bias=float(resolved.get("cool_mix_bias", 0.0)),
         mixing_model=getattr(settings, "mixing_model", "heuristic"),
+        rose_trim_mac=getattr(settings, "rose_trim_mac", ""),
     )
 
 

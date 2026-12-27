@@ -16,6 +16,7 @@ Tables written to android/app/src/main/assets:
   wiz_rgbcw_physical_lut_v1.bin  physical mixing model, dual white (nowc=2), 5 ch
   wiz_rgbw_physical_lut_v1.bin   physical mixing model, single white (nowc=1),
                                  4 ch = r,g,b,w   (Android sends c:0, as desktop)
+  wiz_rgbw_rose_lut_v1.bin       same RGBW profile with opt-in muted rose correction
   wiz_rgb_physical_lut_v1.bin    physical mixing model, no white LED (nowc=0),
                                  4 ch = r,g,b,0
 
@@ -42,6 +43,7 @@ from __future__ import annotations
 
 import struct
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -89,6 +91,7 @@ TABLES = {
     "wiz_rgbcw_physical_lut_v1.bin": physical_profile(2),
     "wiz_rgbw_physical_lut_v1.bin": physical_profile(1),
     "wiz_rgb_physical_lut_v1.bin": physical_profile(0),
+    "wiz_rgbw_rose_lut_v1.bin": replace(physical_profile(1), rose_trim=True),
 }
 
 SAMPLES = [
@@ -96,6 +99,7 @@ SAMPLES = [
     (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255),
     (255, 0, 255), (255, 128, 0), (255, 140, 5), (200, 150, 40), (90, 60, 30),
     (30, 80, 200), (10, 200, 120), (180, 20, 90), (255, 200, 160), (13, 77, 251),
+    (255, 100, 108), (255, 105, 125), (255, 119, 110),
 ]
 
 

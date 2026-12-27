@@ -40,7 +40,7 @@ class ColorSyncEngine {
 
     data class WizPilotColor(val rgb: RgbColor, val coldWhite: Int, val warmWhite: Int)
 
-    data class BulbTarget(val ip: String, val region: String)
+    data class BulbTarget(val ip: String, val region: String, val roseMac: String? = null)
 
     private data class SampledFrame(val pixels: IntArray, val width: Int, val height: Int)
 
@@ -70,6 +70,11 @@ class ColorSyncEngine {
     var capturedPixelsAreSrgb = false
     var deviceProfile = DeviceProfile.GENERIC
     var bulbTargets: List<BulbTarget> = emptyList()
+        set(value) {
+            field = value
+            roseTargets = value.mapNotNull { t -> t.roseMac?.let { t.ip to it } }.toMap()
+        }
+    private var roseTargets: Map<String, String> = emptyMap()
     var syncProfile = "auto"        // "auto" | "cinema" | "action"
     var brightnessFollow = true     // bulb brightness tracks scene luma
 
@@ -150,7 +155,8 @@ class ColorSyncEngine {
     private val physicalLuts = mutableMapOf<WhiteLayout, WizLut>()
     private var profileProbe: BulbProfileProbe? = null
     // Which table each light last received, so a probe answer forces a resend.
-    private val lastSentTable = mutableMapOf<String, WhiteLayout?>()
+    private var roseLut: WizLut? = null
+    private val lastSentTable = mutableMapOf<String, WizLut?>()
 
     private val wizBasis = arrayOf(
         doubleArrayOf(cos(0.0), sin(0.0)),
@@ -642,7 +648,7 @@ class ColorSyncEngine {
         var sentAnyUpdate = false
         val pendingColors = linkedMapOf<String, RgbColor>()
         val pendingPayloads = linkedMapOf<String, ByteArray>()
-        val pendingTables = linkedMapOf<String, WhiteLayout?>()
+        val pendingTables = linkedMapOf<String, WizLut?>()
 
         for ((ip, targetColor) in mappedBulbColors) {
             val current = currentOutputColors[ip]
@@ -1734,26 +1740,32 @@ class ColorSyncEngine {
         if (physicalLuts.isEmpty()) {
             load("wiz_rgb_physical_lut_v1.bin")?.let { physicalLuts[WhiteLayout.NONE] = it }
             load("wiz_rgbw_physical_lut_v1.bin")?.let { physicalLuts[WhiteLayout.SINGLE] = it }
+            roseLut = load("wiz_rgbw_rose_lut_v1.bin")?.takeIf { it.channels == 4 }
             load("wiz_rgbcw_physical_lut_v1.bin")?.let { physicalLuts[WhiteLayout.DUAL] = it }
         }
     }
 
-    /** Table layout for [ip]: the probed physical table, or null for the heuristic fallback. */
-    private fun tableFor(ip: String): WhiteLayout? {
-        val layout = profileProbe?.layoutOf(ip) ?: return null
-        return if (physicalLuts.containsKey(layout)) layout else null
+    /** Table identity also forces a resend when the optional MAC check completes. */
+    private fun tableFor(ip: String): WizLut? {
+        val probe = profileProbe ?: return null
+        val layout = probe.layoutOf(ip) ?: return null
+        val regular = physicalLuts[layout] ?: return null
+        val selected = roseTargets[ip] ?: return regular
+        return if (layout == WhiteLayout.SINGLE && probe.matchesRoseLamp(ip, selected)) {
+            roseLut ?: regular
+        } else regular
     }
 
     /** Trilinear lookup identical to desktop map_rgb (LUT + gray ramp), per bulb. */
-    private fun mapViaLut(color: RgbColor, layout: WhiteLayout?): WizPilotColor {
-        val table = (if (layout != null) physicalLuts[layout] else null) ?: heuristicLut
+    private fun mapViaLut(color: RgbColor, physical: WizLut?): WizPilotColor {
+        val table = physical ?: heuristicLut
             ?: return mapToWizPilotColor(color)
         val v = table.map(color.r, color.g, color.b)
         var cold = v[3]
         var warm = v[4]
         // Panel-dependent cool bias belongs to the heuristic table only; the physical
         // tables are unbiased (the bias was never validated on top of them).
-        val bias = if (layout != null && table !== heuristicLut) 0.0 else when (deviceProfile) {
+        val bias = if (physical != null) 0.0 else when (deviceProfile) {
             DeviceProfile.BRAVIA -> 0.10
             DeviceProfile.WIDE_GAMUT_HDR -> 0.05
             DeviceProfile.GENERIC -> 0.0
@@ -1768,8 +1780,8 @@ class ColorSyncEngine {
         return WizPilotColor(RgbColor(v[0], v[1], v[2]), cold, warm)
     }
 
-    private fun makeColorPayload(color: RgbColor, layout: WhiteLayout?, brightness: Int): ByteArray {
-        val mapped = mapViaLut(color, layout)
+    private fun makeColorPayload(color: RgbColor, physical: WizLut?, brightness: Int): ByteArray {
+        val mapped = mapViaLut(color, physical)
         val channels = intArrayOf(mapped.rgb.r, mapped.rgb.g, mapped.rgb.b, mapped.coldWhite, mapped.warmWhite)
         val cacheKey = channels.joinToString(":") + ":$brightness"
         val payload = packetCache.getOrPut(cacheKey) {

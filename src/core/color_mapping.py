@@ -66,6 +66,24 @@ def _smoothstep01(t: np.ndarray) -> np.ndarray:
     return t * t * (3.0 - 2.0 * t)
 
 
+def _trim_muted_rose(rgb: np.ndarray) -> np.ndarray:
+    """Trim one RGBW lamp's muted roses when building its physical LUT.
+
+    The recorded rose becomes (255, 100, 108) after screen enhancement.
+    Taper in two ratios so saturated reds, peach, magenta and gray stay out.
+    Limit the trial to nine blue input levels at full red, preserving the peak.
+    """
+    red, green, blue = np.moveaxis(rgb, -1, 0)
+    scale = np.maximum(red, 1e-6)
+    saturation_band = _smoothstep01(1 - np.abs(green / scale - 0.40) / 0.19)
+    hue_band = _smoothstep01(1 - np.abs((blue - green) / scale - 0.03) / 0.14)
+    corrected = rgb.copy()
+    # Sync supplies full drive. Leave low-level inputs alone, especially near black.
+    full_drive = _smoothstep01((red - 0.75) / 0.25)
+    corrected[..., 2] = blue - (9 / 255) * red * saturation_band * hue_band * full_drive
+    return corrected
+
+
 # ─── Built-table memo ───────────────────────────────────────────────────────────
 #
 # Building the tables is pure: it depends only on the profile fields below and
@@ -74,7 +92,7 @@ def _smoothstep01(t: np.ndarray) -> np.ndarray:
 # already built (read-only) arrays. Bump _LUT_BUILD_VERSION if the build maths
 # ever changes.
 
-_LUT_BUILD_VERSION = 1
+_LUT_BUILD_VERSION = 2
 _LUT_CACHE_MAX = 16
 _lut_cache: "OrderedDict[tuple, tuple[np.ndarray, np.ndarray]]" = OrderedDict()
 _lut_cache_lock = threading.Lock()
@@ -135,6 +153,7 @@ class BulbColorProfile:
     # primaries for an exact color-mixing match instead -- see
     # bulb_physical_model.py for the model and its stated assumptions.
     mixing_model: str = "heuristic"
+    rose_trim: bool = False
 
     @property
     def white_ratio(self) -> float:
@@ -433,6 +452,9 @@ class BulbGamutMapper:
 
         from .bulb_physical_model import PhysicalPrimaries, solve_channel_mix_batch
 
+        if self.profile.rose_trim and self._gamut_matrix is None:
+            rgb = _trim_muted_rose(rgb)
+
         # ── 2. Optional tone/calibration correction ────────────────────────────
         if self.tone_lut is not None:
             rgb = self.tone_lut.correct_rgb_batch(rgb)
@@ -449,6 +471,13 @@ class BulbGamutMapper:
             linear = flat.reshape(h, w_sz, d, 3)
         else:
             linear = _srgb_to_linear(rgb)
+
+        # Mac capture can be Display P3. Match the band in converted sRGB,
+        # keeping every unaffected linear sample bit-exact.
+        if self.profile.rose_trim and self._gamut_matrix is not None:
+            srgb = _linear_to_srgb(linear)
+            trimmed = _trim_muted_rose(srgb)
+            linear = np.where(trimmed != srgb, _srgb_to_linear(trimmed), linear)
 
         # ── 4. Solve the LED-mixing equation for every grid point at once ──────
         shape = linear.shape

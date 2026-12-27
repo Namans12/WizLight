@@ -29,6 +29,22 @@ def window(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_rose_selection_follows_the_identified_lamp(window):
+    config = window.config
+    config.add_bulb("192.0.2.1", "Lamp", "01:02:03:04:05:06")
+    window.render_bulbs()
+    assert not window.rose_menu.isEnabled()
+    window.setting("mixing_model", "physical")
+    assert window.rose_menu.isEnabled()
+    window.rose_menu.setCurrentIndex(1)
+    assert config.screen_sync.rose_trim_mac == "010203040506"
+    config.add_bulb("192.0.2.2", "Lamp", "010203040506")
+    window.render_bulbs()
+    assert "192.0.2.2" in window.rose_menu.currentText()
+    window.rose_menu.setCurrentIndex(0)
+    assert config.screen_sync.rose_trim_mac == ""
+
+
 def settle(window):
     deadline = time.monotonic() + 3
     while window.pending or window.manual_future is not None or window.manual_latest is not None:

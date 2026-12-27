@@ -6,6 +6,14 @@ import java.net.InetAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
+
+private val validMac = Regex("[0-9a-f]{12}")
+
+internal fun normalizedMac(value: String?): String? {
+    val compact = value?.trim()?.lowercase()?.replace(":", "")?.replace("-", "") ?: return null
+    return compact.takeIf { validMac.matches(it) && it != "000000000000" && it != "ffffffffffff" }
+}
 
 /** Number of white LEDs a bulb reports (`nowc` in getModelConfig). */
 internal enum class WhiteLayout(val whiteChannels: Int) {
@@ -33,6 +41,9 @@ internal object ModelConfigParser {
     }
 
     const val REQUEST = "{\"method\":\"getModelConfig\",\"params\":{}}"
+
+    fun explicitSingle(response: String?): Boolean =
+        response != null && NOWC.find(response)?.groupValues?.get(1)?.toDoubleOrNull() == 1.0
 }
 
 /**
@@ -48,10 +59,15 @@ internal class BulbProfileProbe(
     private val retryAfterMs: Long = 5000L,
     private val attempts: Int = 2,
     executor: java.util.concurrent.ExecutorService? = null,
+    private val queryMac: (String) -> String? = ::querySystemMac,
 ) : AutoCloseable {
     private val results = ConcurrentHashMap<String, WhiteLayout>()
     private val inFlight = ConcurrentHashMap<String, Long>()   // ip -> started/failed at
     private val failedAt = ConcurrentHashMap<String, Long>()
+    private val singleWhite = ConcurrentHashMap.newKeySet<String>()
+    private val identities = ConcurrentHashMap<String, String>()
+    private val checking = ConcurrentHashMap.newKeySet<String>()
+    private val retryIdentity = ConcurrentHashMap<String, Long>()
     private val pool = executor ?: Executors.newSingleThreadExecutor(ThreadFactory {
         Thread(it, "WizProfileProbe").apply { isDaemon = true }
     })
@@ -75,7 +91,9 @@ internal class BulbProfileProbe(
         try {
             var layout: WhiteLayout? = null
             for (attempt in 0 until attempts) {
-                layout = ModelConfigParser.parseWhiteLayout(try { query(ip) } catch (_: Exception) { null })
+                val response = try { query(ip) } catch (_: Exception) { null }
+                layout = ModelConfigParser.parseWhiteLayout(response)
+                if (layout == WhiteLayout.SINGLE && ModelConfigParser.explicitSingle(response)) singleWhite.add(ip)
                 if (layout != null) break
             }
             if (layout != null) results[ip] = layout else failedAt[ip] = clock()
@@ -84,16 +102,44 @@ internal class BulbProfileProbe(
         }
     }
 
+    /** Only opted-in RGBW lamps need a second, read-only identity probe. */
+    fun matchesRoseLamp(ip: String, expected: String): Boolean {
+        if (ip !in singleWhite) return false
+        identities[ip]?.let { return it == expected }
+        if (clock() < (retryIdentity[ip] ?: 0L) || !checking.add(ip)) return false
+        try {
+            pool.execute {
+                try {
+                    val mac = try { normalizedMac(queryMac(ip)) } catch (_: Exception) { null }
+                    if (mac != null) identities[ip] = mac else retryIdentity[ip] = clock() + retryAfterMs
+                } finally {
+                    checking.remove(ip)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            checking.remove(ip)
+        }
+        return false
+    }
+
     override fun close() { pool.shutdownNow() }
 
     companion object {
         const val TIMEOUT_MS = 400
 
-        fun queryOverUdp(ip: String): String? {
+        fun queryOverUdp(ip: String): String? = request(ip, ModelConfigParser.REQUEST)
+
+        private fun querySystemMac(ip: String): String? {
+            val response = request(ip, """{"method":"getSystemConfig","params":{}}""") ?: return null
+            return JSONObject(response).optJSONObject("result")?.optString("mac")
+        }
+
+        private fun request(ip: String, message: String): String? {
             DatagramSocket().use { socket ->
                 socket.soTimeout = TIMEOUT_MS
-                val request = ModelConfigParser.REQUEST.toByteArray(Charsets.UTF_8)
-                socket.send(DatagramPacket(request, request.size, InetAddress.getByName(ip), 38899))
+                socket.connect(InetAddress.getByName(ip), 38899)
+                val request = message.toByteArray(Charsets.UTF_8)
+                socket.send(DatagramPacket(request, request.size))
                 val buffer = ByteArray(2048)
                 val reply = DatagramPacket(buffer, buffer.size)
                 return try {

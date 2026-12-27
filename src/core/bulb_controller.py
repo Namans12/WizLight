@@ -13,7 +13,7 @@ from .calibration import (
     sanitize_calibration_key,
 )
 from .color_mapping import BulbColorProfile, BulbGamutMapper
-from .device_identity import mac_identity
+from .device_identity import hardware_mac, mac_identity
 from .network import LIMITED_BROADCAST, discover_wiz_bulbs
 from .wiz_profile_metadata import parse_wiz_profile_hints
 
@@ -85,6 +85,7 @@ class BulbController:
         self._screen_sync_device_profile = "generic"
         self._screen_sync_cool_mix_bias = 0.0
         self._screen_sync_mixing_model = "heuristic"
+        self._rose_trim_mac = None
     
     async def discover(self, broadcast_space: Optional[str] = None) -> list[dict]:
         """
@@ -176,6 +177,13 @@ class BulbController:
             device_profile=self._screen_sync_device_profile,
             cool_mix_bias=self._screen_sync_cool_mix_bias,
             mixing_model=self._screen_sync_mixing_model,
+            rose_trim=(
+                self._rose_trim_mac is not None
+                and self._rose_trim_mac == mac_identity(system_result.get("mac") or bulb.mac)
+                and self._screen_sync_mixing_model == "physical"
+                and self._screen_sync_source_color_space in ("srgb", "display-p3")
+                and hints.white_channels == 1 and str(model_result.get("nowc")) in {"1", "1.0"}
+            ),
         )
         calibration = self._load_calibration(profile.mac, ip)
         tone_lut = self._load_tone_lut(profile.mac, ip)
@@ -194,6 +202,7 @@ class BulbController:
                 device_profile=profile.device_profile,
                 cool_mix_bias=profile.cool_mix_bias,
                 mixing_model=profile.mixing_model,
+                rose_trim=profile.rose_trim,
             )
         self._gamut_mappers[ip] = BulbGamutMapper(
             profile,
@@ -303,6 +312,7 @@ class BulbController:
         device_profile: str = "generic",
         cool_mix_bias: float = 0.0,
         mixing_model: str = "heuristic",
+        rose_trim_mac: str = "",
     ) -> None:
         """Preload per-bulb screen-sync mappers for synchronous real-time sends."""
 
@@ -315,17 +325,20 @@ class BulbController:
         if normalized_mixing_model not in {"heuristic", "physical"}:
             normalized_mixing_model = "heuristic"
 
+        selected_mac = hardware_mac(rose_trim_mac)
         rebuild = (
             normalized_space != self._screen_sync_source_color_space
             or normalized_profile != self._screen_sync_device_profile
             or abs(bias - self._screen_sync_cool_mix_bias) > 1e-6
             or normalized_mixing_model != self._screen_sync_mixing_model
+            or selected_mac != self._rose_trim_mac
         )
         if rebuild:
             self._screen_sync_source_color_space = normalized_space
             self._screen_sync_device_profile = normalized_profile
             self._screen_sync_cool_mix_bias = bias
             self._screen_sync_mixing_model = normalized_mixing_model
+            self._rose_trim_mac = selected_mac
             # The display and model are shared by every cached mapper, including
             # temporarily deselected lights that may come back next session.
             self.invalidate_screen_sync_mapping()
@@ -416,6 +429,8 @@ class BulbController:
         parts: list[str] = []
         if self._screen_sync_mixing_model == "physical":
             parts.append("physical mixing")
+        if any(self._color_profiles[ip].rose_trim for ip in ips if ip in self._color_profiles):
+            parts.append("rose correction")
         if self._screen_sync_source_color_space != "srgb":
             parts.append(self._screen_sync_source_color_space)
         if any(bool(flag["camera_calibration"]) for flag in flags):

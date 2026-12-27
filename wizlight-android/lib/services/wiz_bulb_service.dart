@@ -44,7 +44,6 @@ void drainDiscoveryPackets(
   }
 }
 
-@visibleForTesting
 String? verifiedMac(Map result) {
   final value = result['mac'];
   if (value is! String) return null;

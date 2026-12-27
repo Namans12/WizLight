@@ -332,6 +332,11 @@ class Preview(QMainWindow, DesktopActions):
         self.choice(source, "Mode", "mode", [("single", "Whole screen"), ("zones", "Regions")])
         self.choice(source, "Motion", "sync_profile", [(p, p.title()) for p in ("auto", "cinema", "action")])
         self.choice(source, "Color model", "mixing_model", [("heuristic", "Heuristic"), ("physical", "Physical")])
+        self.rose_menu = self.choice(source, "Rose correction", "rose_trim_mac", [])
+        self.rose_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.rose_menu.setMinimumContentsLength(12)
+        self.rose_menu.setToolTip("For the selected single-white RGBW light in Physical mode (sRGB or Display P3)")
+        self.rose_menu.setEnabled(self.config.screen_sync.mixing_model == "physical")
         self.choice(source, "Brightness", "brightness_mode", [("follow", "Follow video"), ("constant", "Fixed")])
         source.addStretch()
         tuning = box(panels)
@@ -542,6 +547,7 @@ class Preview(QMainWindow, DesktopActions):
             self.floor.setEnabled(value == "follow")
         if key == "mixing_model":
             self.trim.setEnabled(value == "physical")
+            self.rose_menu.setEnabled(value == "physical")
         if key == "max_fps":
             self.config.screen_sync.fps = value
             self.config.screen_sync.min_fps = min(value, max(4, value // 2))
@@ -591,6 +597,12 @@ class Preview(QMainWindow, DesktopActions):
             self.status.setText(str(error))
 
     def render_bulbs(self):
+        self.rose_menu.blockSignals(True)
+        self.rose_menu.clear()
+        for name, identity in self.config.rose_trim_choices().items():
+            self.rose_menu.addItem(name, identity)
+        self.rose_menu.setCurrentIndex(self.rose_menu.findData(self.config.screen_sync.rose_trim_mac))
+        self.rose_menu.blockSignals(False)
         self.rows = {}
         while self.lamps.count():
             widget = self.lamps.takeAt(0).widget()

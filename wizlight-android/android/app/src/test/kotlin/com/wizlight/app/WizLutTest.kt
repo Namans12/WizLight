@@ -14,10 +14,29 @@ class WizLutTest {
         "wiz_rgbcw_lut_v1.bin" to 5,
         "wiz_rgbcw_physical_lut_v1.bin" to 5,
         "wiz_rgbw_physical_lut_v1.bin" to 4,
+        "wiz_rgbw_rose_lut_v1.bin" to 4,
         "wiz_rgb_physical_lut_v1.bin" to 4,
     )
 
     private fun load(name: String): WizLut = WizLut.parse(File(assets, name).readBytes())!!
+
+    @Test fun roseTableChangesPinksAndPreservesControlPackets() {
+        val base = load("wiz_rgbw_physical_lut_v1.bin")
+        val tuned = load("wiz_rgbw_rose_lut_v1.bin")
+        for ((g, b) in listOf(100 to 108, 105 to 125, 119 to 110)) {
+            val a = base.map(255, g, b)
+            val b2 = tuned.map(255, g, b)
+            assertTrue(b2[2] < a[2])
+            assertEquals(a[0], b2[0])
+            assertEquals(0, b2[3])
+        }
+        for ((r, g, b) in listOf(
+            listOf(255, 0, 9), listOf(255, 169, 130), listOf(255, 49, 193),
+            listOf(255, 141, 0), listOf(255, 170, 95), listOf(24, 255, 40),
+            listOf(12, 48, 255), listOf(255, 164, 97), listOf(255, 140, 65),
+        )) assertArrayEquals(base.map(r, g, b), tuned.map(r, g, b))
+        for (v in 0..255) assertArrayEquals(base.map(v, v, v), tuned.map(v, v, v))
+    }
 
     @Test fun everyShippedTableLoadsWithItsChannelCount() {
         for ((name, channels) in tables) assertEquals(name, channels, load(name).channels)
@@ -25,7 +44,7 @@ class WizLutTest {
 
     @Test fun tablesMatchPythonMapperAtExportedSamples() {
         val lines = File("src/test/resources/lut_expected_v1.txt").readLines().filter { it.isNotBlank() }
-        assertEquals(tables.size * 20, lines.size)
+        assertEquals(tables.size * 23, lines.size)
         val loaded = tables.associate { it.first to load(it.first) }
         var worst = 0
         for (line in lines) {

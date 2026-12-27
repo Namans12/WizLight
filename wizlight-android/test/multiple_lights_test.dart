@@ -10,6 +10,19 @@ import 'package:wizlight_android/services/wiz_bulb_service.dart';
 import 'package:wizlight_android/services/settings_service.dart';
 
 void main() {
+  test('rose correction follows the lamp and never a reused IP', () {
+    const lamp = WizBulb(ip: '192.0.2.1', name: 'Rose', mac: '01:02:03:04:05:06');
+    expect(lamp.toJson().containsKey('roseTrim'), isFalse);
+    final saved = WizBulb.decodeList(
+        WizBulb.encodeList([lamp.copyWith(roseTrim: true)]));
+    final moved = WizBulb.merge(saved, const [
+      WizBulb(ip: '192.0.2.2', name: 'Same lamp', mac: '010203040506'),
+      WizBulb(ip: '192.0.2.1', name: 'Other lamp', mac: '110203040506'),
+    ]);
+    expect(moved.singleWhere((b) => b.ip == '192.0.2.2').roseTrim, isTrue);
+    expect(moved.singleWhere((b) => b.ip == '192.0.2.1').roseTrim, isFalse);
+  });
+
   testWidgets('adding a third light preserves every saved light',
       (tester) async {
     tester.view.physicalSize = const Size(1280, 720);

@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Optional
 
-from .device_identity import mac_identity
+from .device_identity import hardware_mac, mac_identity
 
 
 SCREEN_SYNC_MODES = ("single", "zones")
@@ -125,9 +125,12 @@ class ScreenSyncConfig:
     # WiZ ESP25 bulb: updates arrive in about 18 ms instead of about 117 ms.
     # Costs roughly 110 small packets per second per bulb while syncing.
     keep_awake: bool = True
+    # Opt in only for the identified bulb after a controlled A/B recording.
+    rose_trim_mac: str = ""
 
     def __post_init__(self) -> None:
         self.keep_awake = bool(self.keep_awake)
+        self.rose_trim_mac = hardware_mac(self.rose_trim_mac) or ""
         self.mode = self.mode if self.mode in SCREEN_SYNC_MODES else "single"
         self.fps = max(4, min(60, int(self.fps)))
         self.monitor = int(self.monitor)
@@ -320,6 +323,15 @@ class Config:
 
     def screen_sync_bulbs(self) -> list[BulbConfig]:
         return [bulb for bulb in self.bulbs if bulb.screen_sync_enabled]
+
+    def rose_trim_choices(self) -> dict[str, str]:
+        options = {"Off": ""}
+        for bulb in self.bulbs:
+            if identity := hardware_mac(bulb.mac):
+                options[f"{bulb.name} ({bulb.ip})"] = identity
+        if self.screen_sync.rose_trim_mac not in options.values():
+            options["Saved light (unavailable)"] = self.screen_sync.rose_trim_mac
+        return options
 
     def set_bulb_screen_sync(self, ip: str, enabled: bool) -> bool:
         """Persist participation for a saved bulb and report whether it changed."""

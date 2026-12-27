@@ -10,6 +10,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BulbProfileProbeTest {
+    @Test fun roseNeedsVerifiedIdentityAndExplicitSingleWhite() {
+        val mac = "010203040506"
+        val calls = AtomicInteger()
+        BulbProfileProbe(
+            query = { ip -> reply(if (ip == "single") "1" else "true") },
+            queryMac = { calls.incrementAndGet(); "01:02:03:04:05:06" },
+        ).use { probe ->
+            assertEquals(WhiteLayout.SINGLE, waitFor(probe, "fallback"))
+            assertTrue(!probe.matchesRoseLamp("fallback", mac))
+            assertEquals(WhiteLayout.SINGLE, waitFor(probe, "single"))
+            assertEquals(0, calls.get())
+            val end = System.currentTimeMillis() + 3000
+            while (!probe.matchesRoseLamp("single", mac) && System.currentTimeMillis() < end) Thread.sleep(5)
+            assertTrue(probe.matchesRoseLamp("single", mac))
+            assertTrue(!probe.matchesRoseLamp("single", "123456789012"))
+            assertEquals(1, calls.get())
+        }
+        assertNull(normalizedMac("invalid"))
+        assertNull(normalizedMac("000000000000"))
+    }
+
     private fun reply(nowc: String) =
         "{\"method\":\"getModelConfig\",\"env\":\"pro\",\"result\":{\"ps\":1,\"wcr\":20,\"nowc\":$nowc,\"i2cDrv\":[{\"curr\":[9,8,6,24]}]}}"
 
