@@ -31,8 +31,14 @@ def window(tmp_path, monkeypatch):
 
 def test_rose_selection_follows_the_identified_lamp(window):
     config = window.config
-    config.add_bulb("192.0.2.1", "Lamp", "01:02:03:04:05:06")
+    window.resize(840, 580)
+    window.show_page("sync")
+    window.more.click()
+    config.add_bulb("192.0.2.1", "Entertainment room reading light", "01:02:03:04:05:06")
     window.render_bulbs()
+    qt.QApplication.processEvents()
+    assert window.rose_menu.isVisible()
+    assert window.views["sync"].horizontalScrollBar().maximum() == 0
     assert not window.rose_menu.isEnabled()
     window.setting("mixing_model", "physical")
     assert window.rose_menu.isEnabled()

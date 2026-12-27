@@ -332,11 +332,6 @@ class Preview(QMainWindow, DesktopActions):
         self.choice(source, "Mode", "mode", [("single", "Whole screen"), ("zones", "Regions")])
         self.choice(source, "Motion", "sync_profile", [(p, p.title()) for p in ("auto", "cinema", "action")])
         self.choice(source, "Color model", "mixing_model", [("heuristic", "Heuristic"), ("physical", "Physical")])
-        self.rose_menu = self.choice(source, "Rose correction", "rose_trim_mac", [])
-        self.rose_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.rose_menu.setMinimumContentsLength(12)
-        self.rose_menu.setToolTip("For the selected single-white RGBW light in Physical mode (sRGB or Display P3)")
-        self.rose_menu.setEnabled(self.config.screen_sync.mixing_model == "physical")
         self.choice(source, "Brightness", "brightness_mode", [("follow", "Follow video"), ("constant", "Fixed")])
         source.addStretch()
         tuning = box(panels)
@@ -367,6 +362,12 @@ class Preview(QMainWindow, DesktopActions):
         self.advanced.hide()
         self.choice(advanced, "Source gamut", "source_color_space", [
             ("auto", "Auto"), ("srgb", "sRGB"), ("display-p3", "Display P3"), ("rec2020", "Rec.2020 gamut")])
+        # Use the full-width panel so long light names cannot widen the two-column controls.
+        self.rose_menu = self.choice(advanced, "Rose correction", "rose_trim_mac", [])
+        self.rose_menu.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.rose_menu.setMinimumContentsLength(20)
+        self.rose_menu.setToolTip("For the selected single-white RGBW light in Physical mode (sRGB or Display P3)")
+        self.rose_menu.setEnabled(settings.mixing_model == "physical")
         self.floor = self.slider(advanced, "Dark scene floor", 10, 60, settings.min_brightness, str,
                                  lambda n: self.setting("min_brightness", n))
         self.floor.setEnabled(settings.brightness_mode == "follow")
