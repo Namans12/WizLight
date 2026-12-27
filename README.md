@@ -15,7 +15,6 @@ Get the latest build from the [Releases page](https://github.com/Namans12/WizLig
 | --- | --- |
 | Windows | `WizLight-<version>-Setup.exe` (installer) or `WizLight-<version>-portable.zip` (unzip anywhere, run `WizLight.exe`) |
 | macOS, Apple Silicon | `WizLight-<version>-macOS-arm64.dmg` |
-| macOS, Intel | `WizLight-<version>-macOS-intel.dmg` |
 | Android | `WizLight-<version>.apk` |
 
 The builds are not signed with a paid certificate, so expect a warning the first time you run them:
@@ -77,7 +76,7 @@ with the Tk support the GUI needs, which Homebrew's `python3` does not include:
 
 ```sh
 brew install uv
-uv venv --python 3.10 --seed .venv
+uv venv --managed-python --python 3.10 --seed .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 pip install -e . --no-deps

@@ -21,7 +21,7 @@ with the Tk support the GUI needs, which Homebrew's `python3` does not include:
 
 ```sh
 brew install uv
-uv venv --python 3.10 --seed .venv
+uv venv --managed-python --python 3.10 --seed .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 pip install -e . --no-deps

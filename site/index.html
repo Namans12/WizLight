@@ -1082,7 +1082,7 @@ const setup = (create, activate) => [
 ];
 const K = [
   ["Windows · PowerShell", setup(["py -3.10 -m venv .venv"], ".\\.venv\\Scripts\\Activate.ps1")],
-  ["macOS · Terminal", setup(["brew install uv", "uv venv --python 3.10 --seed .venv"], "source .venv/bin/activate")],
+  ["macOS · Terminal", setup(["brew install uv", "uv venv --managed-python --python 3.10 --seed .venv"], "source .venv/bin/activate")],
   ["Command line", ["wizlight discover", "wizlight on", "wizlight color 255 80 20", "wizlight temp 4000"]]
 ];
 $("#qs").innerHTML = K.map((k, i) => {

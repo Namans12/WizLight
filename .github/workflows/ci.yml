@@ -33,6 +33,43 @@ jobs:
       - name: Tests
         run: python -m pytest -q
 
+  mac-source:
+    name: Apple Silicon source setup and icon
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the documented Python and runtime
+        run: |
+          brew install uv
+          uv venv --managed-python --python 3.10 --seed .venv
+          source .venv/bin/activate
+          python -m pip install -r requirements.txt
+          python -m pip install -e . --no-deps
+      - name: Start the source GUI with real Tk and AppKit
+        timeout-minutes: 2
+        run: |
+          source .venv/bin/activate
+          python - <<'PY'
+          import tkinter as tk
+          from pathlib import Path
+          import AppKit
+          from src.gui.modern_app import WizLightModernGUI
+          from src.gui.macos_icon import apply_macos_icon
+
+          gui = WizLightModernGUI()
+          try:
+              gui.root.update()
+              assert tk.Menu(gui.root, tearoff=False).index("end") is None
+              icon = Path("packaging/assets/wizlight_icon.png").resolve()
+              assert AppKit.NSImage.alloc().initWithContentsOfFile_(str(icon)) is not None
+              apply_macos_icon(gui.root, icon)
+              gui.root.update()
+              assert AppKit.NSApplication.sharedApplication().applicationIconImage() is not None
+          finally:
+              gui._quit_app()
+          PY
+
   flutter:
     name: Flutter (analyze + test)
     runs-on: ubuntu-latest
