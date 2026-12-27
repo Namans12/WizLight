@@ -50,7 +50,7 @@ Maintainers: see [docs/releasing.md](docs/releasing.md).
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.10 to 3.13 (the pinned numpy has no prebuilt wheel for 3.14)
 - Windows recommended for the modern desktop GUI and DXCam capture
 - WiZ bulbs on the same LAN as the desktop or Android device
 - WiZ app setup completed with local communication enabled
@@ -67,6 +67,18 @@ Run these from the repository folder (`<repo folder>`).
 py -3.10 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
+pip install -r requirements-dev.txt
+pip install -e . --no-deps
+python -m src.gui
+```
+
+On macOS, use [uv](https://docs.astral.sh/uv/) to create the environment. It downloads Python 3.10
+with the Tk support the GUI needs, which Homebrew's `python3` does not include:
+
+```sh
+brew install uv
+uv venv --python 3.10 --seed .venv
+source .venv/bin/activate
 pip install -r requirements-dev.txt
 pip install -e . --no-deps
 python -m src.gui

@@ -40,9 +40,10 @@ from .components.color_wheel import ColorWheelPicker
 from .components.dashboard import BulbDashboard, BulbInfo
 from .components.smooth_scrollable_frame import SmoothScrollableFrame
 from .components.tray import SystemTrayManager, is_tray_available
-from .ctk_compat import install_customtkinter_dropdown_destroy_patch
+from .ctk_compat import install_customtkinter_dropdown_destroy_patch, install_tk9_menu_index_patch
 
 
+install_tk9_menu_index_patch()
 install_customtkinter_dropdown_destroy_patch()
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
