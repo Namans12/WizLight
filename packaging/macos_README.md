@@ -6,8 +6,8 @@ Python runtime, so cross-compiling from Windows or Linux does not work.
 
 ## Prerequisites
 
-1. macOS 11 (Big Sur) or later.
-2. Python 3.10+ (recommend [pyenv](https://github.com/pyenv/pyenv) or the
+1. An Apple Silicon Mac running macOS 11 (Big Sur) or later.
+2. Python 3.10 to 3.13 (recommend [pyenv](https://github.com/pyenv/pyenv) or the
    official installer from python.org).
 3. Install build dependencies:
 

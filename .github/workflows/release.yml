@@ -89,17 +89,9 @@ jobs:
           retention-days: 14
 
   macos:
-    name: macOS ${{ matrix.arch }} (unsigned DMG)
+    name: macOS (Apple Silicon)
     needs: version
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: intel
-            runner: macos-26-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -118,18 +110,18 @@ jobs:
       - name: Check the bundle
         run: |
           app="dist/WizLight.app"
-          file "$app/Contents/MacOS/WizLight"
-          codesign -dv "$app" 2>&1 || true
+          lipo "$app/Contents/MacOS/WizLight" -verify_arch arm64
+          codesign --verify --deep --strict "$app"
           plutil -p "$app/Contents/Info.plist" | grep -E "CFBundleShortVersionString|NSMicrophone"
       - name: Collect artifacts
         run: |
           mkdir release
           cp "dist/WizLight-${{ needs.version.outputs.version }}-macOS.dmg" \
-             "release/WizLight-${{ needs.version.outputs.version }}-macOS-${{ matrix.arch }}.dmg"
+             "release/WizLight-${{ needs.version.outputs.version }}-macOS-arm64.dmg"
           ls -lh release
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
+          name: macos-arm64
           path: release/*
           if-no-files-found: error
           retention-days: 14
@@ -226,7 +218,6 @@ jobs:
           | Windows installer | `WizLight-<version>-Setup.exe` |
           | Windows portable | `WizLight-<version>-portable.zip` (unzip anywhere, run `WizLight.exe`) |
           | macOS, Apple Silicon | `WizLight-<version>-macOS-arm64.dmg` |
-          | macOS, Intel | `WizLight-<version>-macOS-intel.dmg` |
           | Android | `WizLight-<version>.apk` |
 
           These builds are not code-signed by a paid certificate, so each OS shows a first-run warning.

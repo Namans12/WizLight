@@ -3,7 +3,7 @@
 Releases are built and published by `.github/workflows/release.yml` when you push a tag `vX.Y.Z`. One release carries:
 
 - `WizLight-<version>-Setup.exe` and `WizLight-<version>-portable.zip` (Windows)
-- `WizLight-<version>-macOS-arm64.dmg` and `WizLight-<version>-macOS-intel.dmg` (macOS, unsigned)
+- `WizLight-<version>-macOS-arm64.dmg` (Apple Silicon, ad-hoc signed)
 - `WizLight-<version>.apk` (Android)
 - `SHA256SUMS.txt`
 
@@ -68,4 +68,4 @@ keyPassword=...
 
 ## macOS notes
 
-The DMGs are not notarized. PyInstaller ad-hoc signs the app, which is enough to run on Apple Silicon after the user clicks **Open Anyway** in System Settings > Privacy & Security. Apple Silicon and Intel builds are separate, built natively on `macos-26` and `macos-26-intel` runners. See `packaging/macos_README.md` for signing and notarization with a Developer ID.
+The DMG is not notarized. PyInstaller ad-hoc signs the app, which is enough to run on Apple Silicon after the user clicks **Open Anyway** in System Settings > Privacy & Security. Builds run natively on Apple Silicon. See `packaging/macos_README.md` for signing and notarization with a Developer ID.
