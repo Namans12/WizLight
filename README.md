@@ -60,7 +60,7 @@ From the repository root, create a Python 3.10 environment and activate it for y
 | Platform | Create | Activate |
 | --- | --- | --- |
 | Windows PowerShell | `py -3.10 -m venv .venv` | `.\.venv\Scripts\Activate.ps1` |
-| macOS Terminal | `python3.10 -m venv .venv` | `source .venv/bin/activate` |
+| macOS Terminal | `brew install uv` then `uv venv --managed-python --python 3.10 --seed .venv` | `source .venv/bin/activate` |
 
 ```sh
 python -m pip install -r requirements.txt

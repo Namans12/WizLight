@@ -16,6 +16,17 @@ pip install -r requirements-dev.txt
 pip install -e . --no-deps
 ```
 
+On macOS, use [uv](https://docs.astral.sh/uv/) to create the environment. It downloads Python 3.10
+with the Tk support the GUI needs, which Homebrew's `python3` does not include:
+
+```sh
+brew install uv
+uv venv --managed-python --python 3.10 --seed .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pip install -e . --no-deps
+```
+
 `requirements-dev.txt` pulls in the pinned runtime set (`requirements.txt`) plus pytest, ruff,
 OpenCV and PyInstaller. To install only what is needed to run the app, use
 `pip install -r requirements.txt`. `requirements-lock.txt` is the full transitive freeze.

@@ -3,7 +3,7 @@
 #
 # Run on macOS only (PyInstaller needs the target platform's runtime).
 # Prereqs:
-#   * Python 3.10+ (recommend pyenv or python.org installer)
+#   * Python 3.10 to 3.13 (recommend pyenv or python.org installer)
 #   * pip install -r requirements-dev.txt   (includes pyinstaller and the pyobjc packages)
 #   * (optional, for .dmg)  brew install create-dmg
 #

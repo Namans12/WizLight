@@ -5,6 +5,22 @@ from __future__ import annotations
 import tkinter
 
 
+def install_tk9_menu_index_patch() -> None:
+    """Let tkinter read an empty menu's index on Tk 9.
+
+    Tk 9 returns "" where Tk 8 returned "none". Python releases without the GH-103685 fix
+    (including every 3.10) pass that to getint() and raise TclError, so the first CTk
+    dropdown crashes the app. uv's Python 3.10 builds ship with Tk 9.
+    """
+
+    def index(self, index):
+        """Return the index of a menu item identified by INDEX."""
+        value = self.tk.call(self._w, "index", index)
+        return None if value in ("", "none") else self.tk.getint(value)
+
+    tkinter.Menu.index = index
+
+
 def install_customtkinter_dropdown_destroy_patch() -> None:
     """Ensure CTk option-menu dropdowns unregister DPI-scaling callbacks."""
 

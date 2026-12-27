@@ -43,6 +43,7 @@ src/
 └── gui/
     ├── __main__.py              # `python -m src.gui`
     ├── ctk_compat.py            # CustomTkinter compatibility patch
+    ├── macos_icon.py            # macOS Dock and title bar icon
     ├── modern_app.py            # Main desktop GUI
     └── components/
         ├── animations.py

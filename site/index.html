@@ -890,7 +890,7 @@ footer{padding:22px var(--px);border-top:1px solid var(--line)}
 <div class="w">
 <div class="sh rv">
 <h2 id="qs-h">Run from source</h2>
-<p class="lead">WizLight requires Python 3.10 or newer. These commands use Python 3.10, the version used for release builds. For the CLI examples, open another terminal in the project folder and activate the same virtual environment.</p>
+<p class="lead">WizLight runs on Python 3.10 to 3.13. These commands use Python 3.10, the version used for release builds. The macOS commands use <a class="u" href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a> to install uv, which downloads Python 3.10 if you don’t have it. For the CLI examples, open another terminal in the project folder and activate the same virtual environment.</p>
 </div>
 <div class="qs" id="qs"></div>
 <p class="more rv"><a class="u" href="https://github.com/Namans12/WizLight/blob/master/docs/commands.md" target="_blank" rel="noopener">Full command reference</a><a class="up" href="#top" aria-label="Back to top"><span>Back to top</span><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5V4.5M5.5 11L12 4.5 18.5 11"/></svg></i></a></p>
@@ -1077,12 +1077,12 @@ $("#lat").innerHTML = [
 
 /* quick start */
 const setup = (create, activate) => [
-  T.clone, "cd WizLight", create + " -m venv .venv", activate,
+  T.clone, "cd WizLight", ...create, activate,
   "python -m pip install -r requirements.txt", "python -m pip install -e . --no-deps", "python -m src.gui"
 ];
 const K = [
-  ["Windows · PowerShell", setup("py -3.10", ".\\.venv\\Scripts\\Activate.ps1")],
-  ["macOS · Terminal", setup("python3.10", "source .venv/bin/activate")],
+  ["Windows · PowerShell", setup(["py -3.10 -m venv .venv"], ".\\.venv\\Scripts\\Activate.ps1")],
+  ["macOS · Terminal", setup(["brew install uv", "uv venv --managed-python --python 3.10 --seed .venv"], "source .venv/bin/activate")],
   ["Command line", ["wizlight discover", "wizlight on", "wizlight color 255 80 20", "wizlight temp 4000"]]
 ];
 $("#qs").innerHTML = K.map((k, i) => {

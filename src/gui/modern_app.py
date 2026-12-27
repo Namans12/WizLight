@@ -40,9 +40,11 @@ from .components.color_wheel import ColorWheelPicker
 from .components.dashboard import BulbDashboard, BulbInfo
 from .components.smooth_scrollable_frame import SmoothScrollableFrame
 from .components.tray import SystemTrayManager, is_tray_available
-from .ctk_compat import install_customtkinter_dropdown_destroy_patch
+from .ctk_compat import install_customtkinter_dropdown_destroy_patch, install_tk9_menu_index_patch
+from .macos_icon import apply_macos_icon
 
 
+install_tk9_menu_index_patch()
 install_customtkinter_dropdown_destroy_patch()
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -140,11 +142,16 @@ class WizLightModernGUI(AnimationMixin):
             self._set_status(self.config._load_warning)
 
     def _apply_window_icon(self) -> None:
-        icon_path = self._asset_path("packaging", "assets", "wizlight.ico")
+        is_mac = sys.platform == "darwin"
+        icon_name = "wizlight_icon.png" if is_mac else "wizlight.ico"
+        icon_path = self._asset_path("packaging", "assets", icon_name)
         if not icon_path.exists():
             return
         try:
-            self.root.iconbitmap(str(icon_path))
+            if is_mac:
+                apply_macos_icon(self.root, icon_path)
+            else:
+                self.root.iconbitmap(str(icon_path))
         except Exception:
             pass
 
