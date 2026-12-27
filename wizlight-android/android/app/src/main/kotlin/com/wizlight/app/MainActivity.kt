@@ -229,6 +229,7 @@ class MainActivity : FlutterActivity() {
         putExtra(ScreenCaptureService.EXTRA_HDR_CAPTURE, call.argument<Boolean>("hdrCapture") ?: false)
         putExtra(ScreenCaptureService.EXTRA_SYNC_PROFILE, call.argument<String>("syncProfile") ?: "auto")
         putExtra(ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW, call.argument<Boolean>("brightnessFollow") ?: true)
+        putExtra(ScreenCaptureService.EXTRA_FIXED_BRIGHTNESS, call.argument<Int>("fixedBrightness") ?: 100)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

@@ -7,8 +7,11 @@ import kotlin.math.roundToInt
 class DimmingPolicy {
     private var previous: Double? = null
     fun reset() { previous = null }
-    fun value(avgValue: Double, floor: Int, peak: Int, follow: Boolean): Int {
-        if (!follow) { previous = null; return 255 }
+    fun value(avgValue: Double, floor: Int, peak: Int, follow: Boolean, fixedBrightness: Int = 100): Int {
+        if (!follow) {
+            previous = null
+            return (fixedBrightness.coerceIn(10, 100) * 255.0 / 100).roundToInt()
+        }
         val floorFraction = floor.coerceIn(10, 60) / 255.0
         var raw = 255.0 * (floorFraction + (1.0 - floorFraction) * avgValue.coerceIn(0.0, 1.0).pow(0.7))
         if (peak < 48) raw *= peak.coerceAtLeast(0) / 48.0

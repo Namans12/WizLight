@@ -269,6 +269,7 @@ class PlayerActivity : Activity() {
             intent.getStringExtra(ScreenCaptureService.EXTRA_SYNC_PROFILE),
         )
         engine.brightnessFollow = intent.getBooleanExtra(ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW, true)
+        engine.fixedBrightness = intent.getIntExtra(ScreenCaptureService.EXTRA_FIXED_BRIGHTNESS, 100).coerceIn(10, 100)
         engine.bulbTargets = parseSyncTargets(intent.getStringExtra(ScreenCaptureService.EXTRA_BULBS_JSON) ?: "[]")
         engine.effectiveMode = "single"
         engine.supportsZones = false

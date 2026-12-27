@@ -1568,8 +1568,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _changeSettings(_settings.copyWith(brightnessFollow: value)),
               title: const Text('Follow scene brightness'),
               subtitle: const Text(
-                  'With this off, the light stays at full brightness. Blank screen captures hold the last color.'),
+                  'Turn off to choose a fixed level. Blank captures hold the last color.'),
             ),
+            if (!_settings.brightnessFollow)
+              _buildSlider(
+                label: 'Fixed brightness (%)',
+                value: _settings.fixedBrightness.toDouble(),
+                min: 10,
+                max: 100,
+                divisions: 90,
+                settingsForValue: (value) =>
+                    _settings.copyWith(fixedBrightness: value.round()),
+              ),
             const SizedBox(height: 12),
             FocusRing(
                 child: DropdownButtonFormField<String>(

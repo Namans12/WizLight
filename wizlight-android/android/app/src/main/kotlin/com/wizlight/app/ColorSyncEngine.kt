@@ -76,6 +76,7 @@ class ColorSyncEngine {
         }
     private var roseTargets: Map<String, String> = emptyMap()
     var syncProfile = "auto"        // "auto" | "cinema" | "action"
+    var fixedBrightness = 100      // percent when scene tracking is off
     var brightnessFollow = true     // bulb brightness tracks scene luma
 
     // ── Detection results (populated by configureAutoFromDisplay) ─────────────
@@ -319,6 +320,7 @@ class ColorSyncEngine {
             adaptiveFps = adaptiveFps, predictiveSmoothing = predictiveSmoothing, ignoreLetterbox = ignoreLetterbox,
             sourceColorSpace = requestedColorSpace, hdrToneMapping = requestedHdrToneMapping,
             hdrCapture = hdrCapture, syncProfile = syncProfile, brightnessFollow = brightnessFollow,
+            fixedBrightness = fixedBrightness,
         )
 
     /**
@@ -341,6 +343,7 @@ class ColorSyncEngine {
             regionDimming.reset()
         }
         brightnessFollow = s.brightnessFollow
+        fixedBrightness = s.fixedBrightness
         syncProfile = s.syncProfile
         adaptiveFps = s.adaptiveFps
         currentFps = if (adaptiveFps) currentFps.coerceIn(minFps, maxFps) else maxFps
@@ -624,11 +627,11 @@ class ColorSyncEngine {
                     (regionValue[region] ?: avgValue) to max(color.r, max(color.g, color.b))
                 },
                 minBrightness,
-                brightnessFollow,
+                brightnessFollow, fixedBrightness,
             ))
             outputBrightness = regionBrightness.values.maxOrNull() ?: 255
         } else {
-            outputBrightness = dimmingPolicy.value(avgValue, minBrightness, peak, brightnessFollow)
+            outputBrightness = dimmingPolicy.value(avgValue, minBrightness, peak, brightnessFollow, fixedBrightness)
         }
         val targetColors = extractedTargets.mapValues { (_, color) ->
             // Desktop order: boost -> adapt -> orange trim -> normalize to full drive.
@@ -758,6 +761,7 @@ class ColorSyncEngine {
             "sceneLuma" to sceneLuma,
             "syncProfile" to syncProfile,
             "brightnessFollow" to brightnessFollow,
+            "fixedBrightness" to fixedBrightness,
             "captureLooksBlack" to captureLooksBlack,
             "targetColors" to lastTargetColors.mapValues { listOf(it.value.r, it.value.g, it.value.b) },
             "outputColors" to currentOutputColors.mapValues { listOf(it.value.r, it.value.g, it.value.b) },

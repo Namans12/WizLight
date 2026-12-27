@@ -14,7 +14,7 @@ void main() {
     'edgeWeight', 'colorAlgorithm', 'minBrightness', 'minColorDelta',
     'adaptiveFps', 'predictiveSmoothing', 'ignoreLetterbox',
     'sourceColorSpace', 'hdrToneMapping', 'hdrCapture', 'syncProfile',
-    'brightnessFollow',
+    'brightnessFollow', 'fixedBrightness',
   };
 
   test('every setting is sent to the native side under the key it reads', () {
@@ -44,6 +44,7 @@ void main() {
       'hdrToneMapping': const SyncSettings().copyWith(hdrToneMapping: true),
       'hdrCapture': const SyncSettings().copyWith(hdrCapture: true),
       'syncProfile': const SyncSettings().copyWith(syncProfile: 'action'),
+      'fixedBrightness': const SyncSettings().copyWith(fixedBrightness: 42),
       'brightnessFollow':
           const SyncSettings().copyWith(brightnessFollow: false),
     };
@@ -79,6 +80,7 @@ void main() {
       hdrCapture: true,
       syncProfile: 'cinema',
       brightnessFollow: false,
+      fixedBrightness: 42,
     );
     final restored = SyncSettings.fromJson(tuned.toJson());
     expect(restored.toMethodArgs(bulbs), tuned.toMethodArgs(bulbs));

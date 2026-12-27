@@ -234,6 +234,18 @@ class EngineSettingsTest {
         assertTrue(brightness(true) < 255)
     }
 
+    @Test fun fixedLevelIsIndependentOfSceneAndRegion() {
+        val rig = Rig { bulbTargets = twoLamps; brightnessFollow = false; fixedBrightness = 40 }
+        for (level in listOf(255, 50, 210)) {
+            rig.frame(single(0, level, 0), n)
+            assertEquals(102, rig.engine.outputBrightness)
+        }
+        val zones = mapOf("left" to (0.2 to 50), "right" to (1.0 to 255))
+        val dimming = ZoneDimming()
+        assertEquals(setOf(102), dimming.update(zones, 20, false, 40).values.toSet())
+        assertEquals(2, dimming.update(zones, 20, true, 40).values.toSet().size)
+    }
+
     @Test fun minColourDeltaGatesWhichChangesAreSent() {
         fun resent(delta: Int): Boolean {
             val rig = Rig {
@@ -397,7 +409,7 @@ class EngineSettingsTest {
             "mode", "minFps", "maxFps", "smoothing", "sampleSize", "colorBoost", "edgeWeight",
             "colorAlgorithm", "minBrightness", "minColorDelta", "adaptiveFps", "predictiveSmoothing",
             "ignoreLetterbox", "sourceColorSpace", "hdrToneMapping", "hdrCapture", "syncProfile",
-            "brightnessFollow",
+            "brightnessFollow", "fixedBrightness",
         )
         val extras = setOf(
             ScreenCaptureService.EXTRA_MODE, ScreenCaptureService.EXTRA_MIN_FPS, ScreenCaptureService.EXTRA_MAX_FPS,
@@ -408,7 +420,7 @@ class EngineSettingsTest {
             ScreenCaptureService.EXTRA_PREDICTIVE_SMOOTHING, ScreenCaptureService.EXTRA_IGNORE_LETTERBOX,
             ScreenCaptureService.EXTRA_SOURCE_COLOR_SPACE, ScreenCaptureService.EXTRA_HDR_TONE_MAPPING,
             ScreenCaptureService.EXTRA_HDR_CAPTURE, ScreenCaptureService.EXTRA_SYNC_PROFILE,
-            ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW,
+            ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW, ScreenCaptureService.EXTRA_FIXED_BRIGHTNESS,
         )
         assertEquals(dartKeys, extras)
     }

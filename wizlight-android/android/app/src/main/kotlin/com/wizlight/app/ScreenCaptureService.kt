@@ -63,6 +63,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_HDR_CAPTURE = "hdrCapture"
         const val EXTRA_SYNC_PROFILE = "syncProfile"
         const val EXTRA_BRIGHTNESS_FOLLOW = "brightnessFollow"
+        const val EXTRA_FIXED_BRIGHTNESS = "fixedBrightness"
 
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "wizlight_capture"
@@ -321,6 +322,7 @@ class ScreenCaptureService : Service() {
                 requestedHdrCapture = intent.getBooleanExtra(EXTRA_HDR_CAPTURE, false)
                 engine.syncProfile = engine.normalizeSyncProfile(intent.getStringExtra(EXTRA_SYNC_PROFILE))
                 engine.brightnessFollow = intent.getBooleanExtra(EXTRA_BRIGHTNESS_FOLLOW, true)
+                engine.fixedBrightness = intent.getIntExtra(EXTRA_FIXED_BRIGHTNESS, 100).coerceIn(10, 100)
                 engine.bulbTargets = bulbTargets
                 engine.effectiveMode = resolveEffectiveMode(requestedMode, bulbTargets)
                 startCapture()

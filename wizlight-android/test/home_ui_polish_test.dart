@@ -339,11 +339,13 @@ void main() {
       (tester) async {
     await _pumpHome(tester,
         runningBackend: 'screen', onUpdateSettings: (_) => {'accepted': false});
+    expect(find.text('Fixed brightness (%)'), findsNothing);
     final toggle = find.text('Follow scene brightness');
     await tester.ensureVisible(toggle);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(find.textContaining('Live update rejected'), findsOneWidget);
+    expect(tester.widget<Slider>(_slider('Fixed brightness (%)')).value, 100);
     expect(
         tester.widget<Slider>(_slider('Minimum brightness')).onChanged, isNull);
   });

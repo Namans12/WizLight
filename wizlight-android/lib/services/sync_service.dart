@@ -22,6 +22,7 @@ class SyncSettings {
     this.hdrCapture = false,
     this.syncProfile = 'auto',
     this.brightnessFollow = true,
+    this.fixedBrightness = 100,
   });
 
   final String mode;
@@ -42,6 +43,7 @@ class SyncSettings {
   final bool hdrCapture;
   final String syncProfile;
   final bool brightnessFollow;
+  final int fixedBrightness;
 
   SyncSettings copyWith({
     String? mode,
@@ -62,6 +64,7 @@ class SyncSettings {
     bool? hdrCapture,
     String? syncProfile,
     bool? brightnessFollow,
+    int? fixedBrightness,
   }) {
     return SyncSettings(
       mode: mode ?? this.mode,
@@ -82,6 +85,7 @@ class SyncSettings {
       hdrCapture: hdrCapture ?? this.hdrCapture,
       syncProfile: syncProfile ?? this.syncProfile,
       brightnessFollow: brightnessFollow ?? this.brightnessFollow,
+      fixedBrightness: fixedBrightness ?? this.fixedBrightness,
     );
   }
 
@@ -106,6 +110,7 @@ class SyncSettings {
       'hdrCapture': hdrCapture,
       'syncProfile': syncProfile,
       'brightnessFollow': brightnessFollow,
+      'fixedBrightness': fixedBrightness,
     };
   }
 
@@ -135,6 +140,7 @@ class SyncSettings {
       'hdrCapture': hdrCapture,
       'syncProfile': syncProfile,
       'brightnessFollow': brightnessFollow,
+      'fixedBrightness': fixedBrightness,
     };
   }
 
@@ -171,6 +177,7 @@ class SyncSettings {
       hdrCapture: flag('hdrCapture', false),
       syncProfile: _normalizeSyncProfile(text('syncProfile', 'auto')),
       brightnessFollow: flag('brightnessFollow', true),
+      fixedBrightness: number('fixedBrightness', 100).toInt().clamp(10, 100),
     );
   }
 

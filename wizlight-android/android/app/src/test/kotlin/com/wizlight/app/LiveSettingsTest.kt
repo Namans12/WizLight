@@ -76,7 +76,7 @@ class LiveSettingsTest {
             "minFps" to 7, "maxFps" to 27, "smoothing" to 0.7, "colorBoost" to 1.5, "edgeWeight" to 2.0,
             "colorAlgorithm" to "histogram", "minBrightness" to 33, "minColorDelta" to 21,
             "adaptiveFps" to false, "predictiveSmoothing" to false, "sourceColorSpace" to "display-p3",
-            "hdrToneMapping" to true, "syncProfile" to "action", "brightnessFollow" to false,
+            "hdrToneMapping" to true, "syncProfile" to "action", "brightnessFollow" to false, "fixedBrightness" to 41,
         ))
         assertEquals("nothing changes until the capture thread installs it", 10, rig.engine.minFps)
         rig.frame(grids, n)
@@ -87,7 +87,8 @@ class LiveSettingsTest {
         assertEquals(false, e.adaptiveFps); assertEquals(false, e.predictiveSmoothing)
         assertEquals("display-p3", e.sourceColorSpace); assertEquals(true, e.hdrToneMapping)
         assertEquals("action", e.syncProfile); assertEquals(false, e.brightnessFollow)
-        assertEquals(255, e.outputBrightness)
+        assertEquals(41, e.fixedBrightness)
+        assertEquals(105, e.outputBrightness)  // 41% of 255
     }
 
     @Test fun switchingToSingleLiveGivesBothLampsTheSamePacketAndBackSplitsThem() {

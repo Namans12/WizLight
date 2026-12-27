@@ -24,6 +24,7 @@ internal data class LiveSettings(
     val hdrCapture: Boolean,
     val syncProfile: String,
     val brightnessFollow: Boolean,
+    val fixedBrightness: Int = 100,
 ) {
     companion object {
         /** Keys accepted by updateSettings. Same names Dart sends at start. */
@@ -31,7 +32,7 @@ internal data class LiveSettings(
             "mode", "minFps", "maxFps", "smoothing", "sampleSize", "colorBoost", "edgeWeight",
             "colorAlgorithm", "minBrightness", "minColorDelta", "adaptiveFps", "predictiveSmoothing",
             "ignoreLetterbox", "sourceColorSpace", "hdrToneMapping", "hdrCapture", "syncProfile",
-            "brightnessFollow",
+            "brightnessFollow", "fixedBrightness",
         )
 
         /** Settings that cannot change without rebuilding the ImageReader (a restart). */
@@ -67,6 +68,7 @@ internal data class LiveSettings(
                 hdrToneMapping = flag("hdrToneMapping", base.hdrToneMapping),
                 syncProfile = (args["syncProfile"] as? String)?.let(helper::normalizeSyncProfile) ?: base.syncProfile,
                 brightnessFollow = flag("brightnessFollow", base.brightnessFollow),
+                fixedBrightness = int("fixedBrightness", base.fixedBrightness, 10, 100),
             )
         }
 
