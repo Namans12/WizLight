@@ -421,3 +421,63 @@ def test_silence_is_measured_from_resume_not_from_a_pre_pause_reply(bulb, monkey
     assert stats["silent_for_s"] < 1.0
     assert stats["queries"] - before >= 4  # still 20/s, not dropped to 1/s
 
+
+def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monitor = udp.BulbLinkMonitor("synthetic")
+    incoming = iter([True, [], 999, 1, 1_000_000, 1, 2])
+
+    class Replies:
+        def settimeout(self, delay):
+            assert 0 < delay <= udp._LINK_REPLY_TIMEOUT
+
+        def recv(self, size):
+            seq = next(incoming)
+            return json.dumps({"id": seq, "result": {"seq": seq}}).encode()
+
+    start = time.perf_counter()
+    pending = {1_000_000: start, 1: start + .001}
+    assert monitor._await_reply(Replies(), pending) == ({"seq": 1}, start + .001)
+    assert not pending
+    assert monitor.stats["superseded_queries"] == 1
+    pending[2] = time.perf_counter()
+    assert monitor._await_reply(Replies(), pending)[0] == {"seq": 2}
+
+
+def test_delayed_snapshot_does_not_confirm_or_retry_new_update(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    retries = []
+    monitor = udp.BulbLinkMonitor("synthetic", resend=retries.append)
+    monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
+    start = monitor._expected.created_at
+    match = {"state": True, "r": 255, "dimming": 100}
+    monitor._check(match, start + .06, sent_at=start - .01)
+    monitor._check({"state": False}, start + .08, sent_at=start - .005)
+    assert not retries and not monitor.stats["state_confirmed"]
+    monitor._check(match, start + .09, sent_at=start + .01)
+    assert monitor.stats["state_confirmed"]
+
+
+def test_reply_gap_allows_only_one_extra_read_then_returns_to_single(monkeypatch):
+    monkeypatch.setattr(udp, "_LINK_OVERLAP_DURATION", 0.15)
+    received = []
+    real_wait = udp.BulbLinkMonitor._await_reply
+
+    def observe(self, sock, pending):
+        received.append(tuple(pending.values()))
+        return real_wait(self, sock, pending)
+
+    monkeypatch.setattr(udp.BulbLinkMonitor, "_await_reply", observe)
+    fake = FakeBulb()
+    monkeypatch.setattr(udp, "WIZ_PORT", fake.port)
+    fake.silent_until = time.monotonic() + 0.10
+    monitor = udp.BulbLinkMonitor("127.0.0.1")
+    try:
+        assert _wait(lambda: any(len(group) == 2 for group in received))
+        assert _wait(lambda: len(received[-1]) == 1)
+        assert max(map(len, received)) == 2
+        assert all(group[1] - group[0] >= .004 for group in list(received) if len(group) == 2)
+        assert not fake.set_pilots_seen
+    finally:
+        monitor.stop()
+        fake.close()

@@ -59,6 +59,11 @@ _LINK_QUERY = b'{"method":"getPilot","id":%d,"params":{}}'
 _LINK_REPLY_TIMEOUT = 0.3
 # A reply this recent means the bulb is still in its listening window.
 _LINK_HOT_WINDOW = 0.04
+# After a long reply gap, keep at most two read-only requests in flight.
+# Space them out even when replies arrive in a burst. A quiet link reverts
+# to one outstanding query, and a silent bulb retains the normal backoff.
+_LINK_OVERLAP_INTERVAL = 0.0055
+_LINK_OVERLAP_DURATION = 10.0
 _LINK_FAST_RTT_MS = 25.0
 # Stop the chain when nothing has been sent for this long (paused video); the
 # next colour update restarts it.
@@ -485,11 +490,9 @@ class _Expectation:
 class BulbLinkMonitor:
     """Hold one bulb's radio awake and confirm the colour it is showing.
 
-    Runs a reply-clocked chain of read-only ``getPilot`` queries: the next
-    query leaves the moment the previous reply arrives, which is inside the
-    few milliseconds the bulb keeps listening after it transmits. While the
-    chain holds, colour updates from the sender are processed in a few
-    milliseconds instead of waiting for the bulb's next listen interval.
+    Normally issue a read-only getPilot query as soon as the last one
+    returns. After a long reply gap, briefly allow a second paced query
+    while the first is in flight to keep a sleepy radio listening.
 
     Each reply also reports the bulb's current channels, so the monitor knows
     whether the latest update arrived: it asks the sender for one more copy
@@ -521,6 +524,7 @@ class BulbLinkMonitor:
         self._rtts: deque = deque(maxlen=240)
         self._confirm_ms: deque = deque(maxlen=60)
         self._queries = 0
+        self._superseded = 0
         self._replies = 0
         self._timeouts = 0
         self._updates = 0
@@ -566,17 +570,19 @@ class BulbLinkMonitor:
             raise
         return sock
 
-    def _await_reply(self, sock: socket.socket, sequence: int) -> Optional[dict]:
-        deadline = time.perf_counter() + _LINK_REPLY_TIMEOUT
+    def _await_reply(self, sock: socket.socket, pending: dict[int, float]) -> tuple[Optional[dict], float]:
+        """Consume one reply. The oldest outstanding request bounds the wait."""
+        oldest = next(iter(pending))
+        deadline = pending[oldest] + _LINK_REPLY_TIMEOUT
         while not self._stop_event.is_set():
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
-                return None
+                break
             sock.settimeout(remaining)
             try:
                 data = sock.recv(2048)
             except TimeoutError:
-                return None
+                break
             except ConnectionError:
                 # ICMP port-unreachable from an earlier datagram: the socket
                 # is fine. Treat it as "no reply" but keep the chain moving.
@@ -587,20 +593,32 @@ class BulbLinkMonitor:
                 reply = json.loads(data)
             except ValueError:
                 continue
-            if isinstance(reply, dict) and reply.get("id") == sequence:
-                result = reply.get("result")
-                return result if isinstance(result, dict) else {}
-        return None
+            sequence = reply.get("id") if isinstance(reply, dict) else None
+            if type(sequence) is not int or sequence not in pending:
+                continue
+            # A newer snapshot supersedes the older one, including at ID wrap.
+            # Never process the older reply as a change back to an old color.
+            if sequence != oldest:
+                pending.pop(oldest)
+                self._superseded += 1
+            result = reply.get("result")
+            return (result if isinstance(result, dict) else {}), pending.pop(sequence)
+        return None, pending.pop(oldest)
 
     def _run(self) -> None:
         sock: Optional[socket.socket] = None
         sequence = 0
+        pending: dict[int, float] = {}
+        overlap_until = last_query = 0.0
+        pacer = FramePacer()
         error_delay = _LINK_ERROR_BACKOFF_MIN
         reconnecting = False
         try:
             while not self._stop_event.is_set():
                 if time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE:
                     if not self._paused:
+                        pending.clear()
+                        overlap_until = 0.0
                         with self._lock:
                             self._last_reply_at = 0.0
                             self._paused = True
@@ -618,13 +636,22 @@ class BulbLinkMonitor:
                         sock = self._connect()
                         if reconnecting:
                             self._reconnects += 1
-                    sequence = sequence % 1_000_000 + 1
-                    sent_at = time.perf_counter()
-                    try:
-                        sock.send(_LINK_QUERY % sequence)
-                    except ConnectionError:
-                        self._socket_resets += 1  # transient; wait as usual
-                    result = self._await_reply(sock, sequence)
+                    overlap = time.perf_counter() < overlap_until
+                    while len(pending) < (2 if overlap else 1):
+                        if overlap:
+                            pacer.sleep(last_query + _LINK_OVERLAP_INTERVAL - time.perf_counter())
+                        if self._stop_event.is_set():
+                            return
+                        sequence = sequence % 1_000_000 + 1
+                        last_query = pending[sequence] = time.perf_counter()
+                        self._queries += 1
+                        try:
+                            sock.send(_LINK_QUERY % sequence)
+                        except ConnectionError:
+                            self._socket_resets += 1
+                            overlap_until = 0.0
+                            break
+                    result, sent_at = self._await_reply(sock, pending)
                     error_delay = _LINK_ERROR_BACKOFF_MIN
                 except OSError as exc:
                     self._last_error = str(exc)
@@ -635,8 +662,9 @@ class BulbLinkMonitor:
                             pass
                         sock = None
                     reconnecting = True
+                    pending.clear()
+                    overlap_until = 0.0
                     with self._lock:
-                        self._queries += 1
                         self._timeouts += 1
                     if self._stop_event.wait(error_delay):
                         return
@@ -646,8 +674,8 @@ class BulbLinkMonitor:
                 resend_action = None
                 resend_packet = b""
                 with self._lock:
-                    self._queries += 1
                     if result is None:
+                        overlap_until = 0.0
                         self._timeouts += 1
                         expected = self._expected
                         if (expected is not None and not expected.confirmed
@@ -662,6 +690,8 @@ class BulbLinkMonitor:
                     else:
                         self._outage_resends = 0
                         self._replies += 1
+                        if now - (self._last_reply_at or sent_at) >= _LINK_HOT_WINDOW:
+                            overlap_until = now + _LINK_OVERLAP_DURATION
                         if self._last_reply_at:
                             gap = now - self._last_reply_at
                             self._longest_reply_gap = max(self._longest_reply_gap, gap)
@@ -676,7 +706,7 @@ class BulbLinkMonitor:
                 if resend_action is not None:
                     resend_action(resend_packet)
                 if result:
-                    self._check(result, now)
+                    self._check(result, now, sent_at)
                 elif result is None:
                     reference = max(self._last_reply_at, self._started_at)
                     if now - reference >= _LINK_SLOW_AFTER:
@@ -684,13 +714,14 @@ class BulbLinkMonitor:
                         if self._stop_event.wait(max(0.0, sent_at + _LINK_SLOW_INTERVAL - time.perf_counter())):
                             return
         finally:
+            pacer.close()
             if sock is not None:
                 try:
                     sock.close()
                 except OSError:
                     pass
 
-    def _check(self, result: dict, now: float) -> None:
+    def _check(self, result: dict, now: float, sent_at: Optional[float] = None) -> None:
         # An error/incomplete response is not evidence that an off command
         # succeeded, or that a previously confirmed bulb changed state.
         if not isinstance(result.get("state"), bool):
@@ -698,7 +729,8 @@ class BulbLinkMonitor:
         action = None
         with self._lock:
             expected = self._expected
-            if expected is None:
+            # A query sent before this update cannot confirm or retry it.
+            if expected is None or (sent_at is not None and sent_at < expected.created_at):
                 return
             if pilot_state_matches(result, expected.state):
                 expected.mismatch_since = None
@@ -765,6 +797,7 @@ class BulbLinkMonitor:
                 "max_reply_gap_ms": self._longest_reply_gap * 1000 if self._longest_reply_gap else None,
                 "current_reply_gap_ms": (now - self._last_reply_at) * 1000 if self._last_reply_at else None,
                 "queries": self._queries,
+                "superseded_queries": self._superseded,
                 "replies": self._replies,
                 "timeouts": self._timeouts,
                 "rtt_ms": rtts[len(rtts) // 2] if rtts else None,
