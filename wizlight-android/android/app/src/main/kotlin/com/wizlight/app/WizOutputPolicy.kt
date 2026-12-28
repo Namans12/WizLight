@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 class DimmingPolicy {
     private var previous: Double? = null
     fun reset() { previous = null }
-    fun value(avgValue: Double, floor: Int, peak: Int, follow: Boolean, fixedBrightness: Int = 100): Int {
+    fun value(avgValue: Double, floor: Int, peak: Int, follow: Boolean, fixedBrightness: Int = 100, neutral: Double = 0.0): Int {
         if (!follow) {
             previous = null
             return (fixedBrightness.coerceIn(10, 100) * 255.0 / 100).roundToInt()
@@ -17,10 +17,15 @@ class DimmingPolicy {
         val value = avgValue.coerceIn(0.0, 1.0)
         var factor = value.pow(0.7)
         // Match desktop _brightness_factor. Preserve every previous slider value.
-        if (level < 10 && value < 0.62) {
-            val t = maxOf(0.0, (value - 0.32) / 0.30)
+        if (level < 10) {
+            val t = ((value - 0.32) / 0.30).coerceIn(0.0, 1.0)
             val lift = t * t * (3.0 - 2.0 * t)
-            factor += (value - factor) * (1.0 - lift) * (1.0 - level / 10.0)
+            var delta = (value - factor) * (1.0 - lift)
+            if (neutral > 0.0) {
+                val gray = minOf(0.10, value) + 0.90 * value.pow(2.6)
+                delta += (gray - (factor + delta)) * neutral
+            }
+            factor += delta * (1.0 - level / 10.0)
         }
         var raw = 255.0 * (floorFraction + (1.0 - floorFraction) * factor)
         if (peak < 48) raw *= peak.coerceAtLeast(0) / 48.0
@@ -49,11 +54,19 @@ object WizOutputPolicy {
         return intArrayOf(r, Math.rint(g + r * 0.08 * weight).toInt(), b)
     }
     val OFF_PACKET: ByteArray = "{\"method\":\"setPilot\",\"params\":{\"state\":false}}".toByteArray(Charsets.UTF_8)
+    fun isNeutralDrive(r: Int, g: Int, b: Int): Boolean =
+        maxOf(r, g, b) >= 250 && maxOf(r, g, b) - minOf(r, g, b) <= 4
+
+    private fun percent(brightness: Int) = Math.rint(brightness / 255.0 * 100).toInt().coerceIn(10, 100)
+
+    fun daylightPacket(brightness: Int): String =
+        """{"method":"setPilot","params":{"state":true,"temp":6500,"dimming":${percent(brightness)}}}"""
+
     fun packet(channels: IntArray, brightness: Int): String {
         require(channels.size == 5)
         require(channels.all { it in 0..255 })
         val on = channels.any { it > 0 }
-        val dim = Math.rint(brightness / 255.0 * 100).toInt().coerceIn(10, 100)
+        val dim = percent(brightness)
         val dimField = if (on) ",\"dimming\":$dim" else ""
         return "{\"method\":\"setPilot\",\"params\":{\"state\":$on,\"r\":${channels[0]},\"g\":${channels[1]},\"b\":${channels[2]},\"c\":${channels[3]},\"w\":${channels[4]}$dimField}}"
     }

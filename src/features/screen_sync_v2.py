@@ -348,17 +348,22 @@ def _neutral_strength(avg_saturation: float) -> float:
     return t * t * (3.0 - 2.0 * t)
 
 
-def _brightness_factor(avg_value: float, floor: int = 20) -> float:
+def _brightness_factor(avg_value: float, floor: int = 20, neutral: float = 0.0) -> float:
     """Reduce shadow lift only in the new low end of the floor slider."""
     value = max(0.0, min(1.0, avg_value))
     lifted = value ** _BRIGHTNESS_FOLLOW_GAMMA
-    if floor >= 10 or value >= 0.62:
+    if floor >= 10:
         return lifted
-    # At zero, shadows follow the input directly. Ease back into the
-    # original curve across the midtones. Match Android DimmingPolicy.
-    t = max(0.0, (value - 0.32) / 0.30)
+    # Gray uses white LEDs. Give neutral frames a steeper dimming curve
+    # so an 80/255 gray reaches ~14%, while white still reaches 100%.
+    # Keep the previously tuned curve for saturated colors.
+    t = max(0.0, min(1.0, (value - 0.32) / 0.30))
     lift = t * t * (3.0 - 2.0 * t)
-    return lifted + (value - lifted) * (1.0 - lift) * (1.0 - max(0, floor) / 10.0)
+    delta = (value - lifted) * (1.0 - lift)
+    if neutral > 0.0:
+        gray = min(0.10, value) + 0.90 * value ** 2.6
+        delta += (gray - (lifted + delta)) * neutral
+    return lifted + delta * (1.0 - max(0, floor) / 10.0)
 
 
 def _apply_content_adaptation(
@@ -1809,7 +1814,7 @@ class OptimizedScreenSync:
         self,
         content: np.ndarray,
         region: str,
-    ) -> tuple[str, tuple[int, int, int], float, float]:
+    ) -> tuple[str, tuple[int, int, int], float, float, float]:
         """Process a single region (for parallel execution)."""
         region_image = crop_relative_region(content, region)
         region_saturation, _, region_value = _scene_stats(region_image)
@@ -1821,7 +1826,7 @@ class OptimizedScreenSync:
         adapted = _apply_content_adaptation(enhanced, neutral)
         # Each zone dims with its own part of the picture: a dark left edge
         # must not light as brightly as a bright right edge.
-        return region, adapted, effective_boost, region_value
+        return region, adapted, effective_boost, region_value, neutral
 
     def _crop_content(self, image: np.ndarray) -> np.ndarray:
         """Letterbox-crop ``image``, re-detecting the bars only when needed.
@@ -1902,13 +1907,13 @@ class OptimizedScreenSync:
         floor = max(0, min(60, int(self.config.min_brightness)))
         floor_frac = floor / 255.0
 
-        def raw_level(value: float) -> float:
+        def raw_level(value: float, neutral_strength: float) -> float:
             if follow:
-                value_factor = _brightness_factor(value, floor)
+                value_factor = _brightness_factor(value, floor, neutral_strength)
                 return 255.0 * (floor_frac + (1.0 - floor_frac) * value_factor)
             return float(self.config.sync_brightness)
 
-        raw_brightness = raw_level(avg_value)
+        raw_brightness = raw_level(avg_value, neutral)
 
         # A genuinely black frame: in follow mode the bulb turns OFF (payload
         # of zeros encodes state:false in the sender) — but only after the
@@ -1957,7 +1962,7 @@ class OptimizedScreenSync:
 
         # Zone mode - process regions
         colors: dict[str, tuple[int, int, int]] = {}
-        region_values: dict[str, float] = {}
+        region_levels: dict[str, float] = {}
 
         # Zone results depend only on the image and config, so an identical
         # image reuses them; brightness smoothing below still runs per frame.
@@ -1989,9 +1994,9 @@ class OptimizedScreenSync:
             result = zone_memo.get(region)
             if result is None:
                 continue
-            _, color, effective_boost, region_value = result
+            _, color, effective_boost, region_value, region_neutral = result
             colors[region] = color
-            region_values[region] = region_value
+            region_levels[region] = raw_level(region_value, region_neutral)
             boosts.append(effective_boost)
         if boosts:
             with self._stats_lock:
@@ -2002,7 +2007,7 @@ class OptimizedScreenSync:
             return {}
         for region, color in colors.items():
             self._finalize_output_brightness(
-                raw_level(region_values.get(region, avg_value)),
+                region_levels[region],
                 follow,
                 max(color),
                 region,

@@ -941,15 +941,20 @@ def test_low_floor_preserves_old_curve_and_stays_monotonic():
     from src.features.screen_sync_v2 import _brightness_factor
 
     values = [n / 255 for n in range(256)]
-    for floor in (0, 5, 9, 10, 20, 43, 60):
-        levels = [_brightness_factor(v, floor) for v in values]
-        assert levels == sorted(levels)
-        for value, level in zip(values, levels):
-            if floor >= 10 or value >= 0.62:
-                assert level == value ** 0.7
+    for neutral in (0, 0.5, 1):
+        for floor in (0, 5, 9, 10, 20, 43, 60):
+            levels = [_brightness_factor(v, floor, neutral) for v in values]
+            assert levels == sorted(levels)
+            assert levels[0] == 0 and levels[-1] == 1
+            for value, level in zip(values, levels):
+                if floor >= 10 or (neutral == 0 and value >= 0.62):
+                    assert level == value ** 0.7
 
 
-@pytest.mark.parametrize("rgb, expected", [((80, 80, 80), 80), ((0, 50, 0), 50), ((0, 255, 0), 255)])
+@pytest.mark.parametrize("rgb, expected", [
+    ((80, 80, 80), 35), ((166, 166, 166), 100), ((220, 220, 220), 180),
+    ((0, 50, 0), 50), ((0, 255, 0), 255), ((255, 255, 255), 255),
+])
 def test_low_floor_dims_shadows_without_recoloring(rgb, expected):
     def extract(floor):
         engine = OptimizedScreenSync(
@@ -961,6 +966,18 @@ def test_low_floor_dims_shadows_without_recoloring(rgb, expected):
     current, level = extract(0)
     assert level == expected <= old_level
     assert current == previous
+
+
+def test_neutral_dimming_is_local_to_each_zone():
+    engine = OptimizedScreenSync(lambda _: None, OptimizedCaptureConfig(
+        mode="zones", active_regions=("left", "right"), parallel_regions=False,
+        brightness_mode="follow", min_brightness=0, ignore_letterbox=False,
+    ))
+    frame = np.full((90, 160, 3), 80, dtype=np.uint8)
+    frame[:, 80:] = (0, 80, 0)
+    engine._extract_colors(frame)
+    assert engine.output_brightness_for("left") == 35
+    assert engine.output_brightness_for("right") == 80
 
 
 def test_fixed_level_preserves_slider_percentage_for_bright_and_dark_greens():

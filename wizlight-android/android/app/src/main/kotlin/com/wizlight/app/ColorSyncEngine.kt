@@ -40,7 +40,7 @@ class ColorSyncEngine {
 
     data class WizPilotColor(val rgb: RgbColor, val coldWhite: Int, val warmWhite: Int)
 
-    data class BulbTarget(val ip: String, val region: String, val roseMac: String? = null)
+    data class BulbTarget(val ip: String, val region: String, val roseMac: String? = null, val whiteMac: String? = null)
 
     private data class SampledFrame(val pixels: IntArray, val width: Int, val height: Int)
 
@@ -72,8 +72,10 @@ class ColorSyncEngine {
     var bulbTargets: List<BulbTarget> = emptyList()
         set(value) {
             field = value
+            whiteTargets = value.mapNotNull { t -> t.whiteMac?.let { t.ip to it } }.toMap()
             roseTargets = value.mapNotNull { t -> t.roseMac?.let { t.ip to it } }.toMap()
         }
+    private var whiteTargets: Map<String, String> = emptyMap()
     private var roseTargets: Map<String, String> = emptyMap()
     var syncProfile = "auto"        // "auto" | "cinema" | "action"
     var fixedBrightness = 100      // percent when scene tracking is off
@@ -157,6 +159,7 @@ class ColorSyncEngine {
     private var profileProbe: BulbProfileProbe? = null
     // Which table each light last received, so a probe answer forces a resend.
     private var roseLut: WizLut? = null
+    private val lastSentDaylight = mutableSetOf<String>()
     private val lastSentTable = mutableMapOf<String, WizLut?>()
 
     private val wizBasis = arrayOf(
@@ -246,6 +249,7 @@ class ColorSyncEngine {
         outputBrightness = 255
         lastSentBrightness.clear()
         lastSentTable.clear()
+        lastSentDaylight.clear()
         lastSendError = null
         datagramsSent = 0
         sendErrors = 0
@@ -288,6 +292,7 @@ class ColorSyncEngine {
         lastSentColors.clear()
         lastSentBrightness.clear()
         lastSentTable.clear()
+        lastSentDaylight.clear()
         lastSubmitAtMs = 0L
     }
 
@@ -366,6 +371,7 @@ class ColorSyncEngine {
         lastSentColors.clear()
         lastSentBrightness.clear()
         lastSentTable.clear()
+        lastSentDaylight.clear()
         regionDimming.reset()
         regionBrightness.clear()
         regionNeutral.clear()
@@ -627,11 +633,11 @@ class ColorSyncEngine {
                     (regionValue[region] ?: avgValue) to max(color.r, max(color.g, color.b))
                 },
                 minBrightness,
-                brightnessFollow, fixedBrightness,
+                brightnessFollow, fixedBrightness, regionNeutral,
             ))
             outputBrightness = regionBrightness.values.maxOrNull() ?: 255
         } else {
-            outputBrightness = dimmingPolicy.value(avgValue, minBrightness, peak, brightnessFollow, fixedBrightness)
+            outputBrightness = dimmingPolicy.value(avgValue, minBrightness, peak, brightnessFollow, fixedBrightness, sceneNeutral)
         }
         val targetColors = extractedTargets.mapValues { (_, color) ->
             // Desktop order: boost -> adapt -> orange trim -> normalize to full drive.
@@ -651,6 +657,7 @@ class ColorSyncEngine {
         var sentAnyUpdate = false
         val pendingColors = linkedMapOf<String, RgbColor>()
         val pendingPayloads = linkedMapOf<String, ByteArray>()
+        val pendingDaylight = mutableSetOf<String>()
         val pendingTables = linkedMapOf<String, WizLut?>()
 
         for ((ip, targetColor) in mappedBulbColors) {
@@ -670,18 +677,26 @@ class ColorSyncEngine {
 
             val lastSent = lastSentColors[ip]
             val table = tableFor(ip)
+            val daylight = whiteTargets[ip]?.let { mac ->
+                profileProbe?.matchesWhiteLamp(ip, mac) == true &&
+                    WizOutputPolicy.isNeutralDrive(smoothed.r, smoothed.g, smoothed.b)
+            } ?: false
             val ipBrightness = brightnessForIp(ip)
             val needsForcedRefresh = lastSent != null && refreshPolicy.due(ip, nowMs)
             if (
                 lastSent == null ||
                 lastSentBrightness[ip] != ipBrightness ||
                 lastSentTable[ip] != table ||
+                daylight != (ip in lastSentDaylight) ||
                 sceneCut ||
                 perceptualDelta(smoothed, lastSent) >= sendThreshold.toDouble() ||
                 needsForcedRefresh
             ) {
                 pendingColors[ip] = smoothed
-                pendingPayloads[ip] = makeColorPayload(smoothed, table, ipBrightness)
+                pendingPayloads[ip] = if (daylight) {
+                    pendingDaylight.add(ip)
+                    WizOutputPolicy.daylightPacket(ipBrightness).toByteArray(StandardCharsets.UTF_8)
+                } else makeColorPayload(smoothed, table, ipBrightness)
                 pendingTables[ip] = table
             }
         }
@@ -690,6 +705,7 @@ class ColorSyncEngine {
                 lastSentColors[ip] = color
                 lastSentBrightness[ip] = brightnessForIp(ip)
                 lastSentTable[ip] = pendingTables[ip]
+                if (ip in pendingDaylight) lastSentDaylight.add(ip) else lastSentDaylight.remove(ip)
                 refreshPolicy.markQueued(ip, nowMs)
             }
             sentAnyUpdate = true
@@ -701,6 +717,7 @@ class ColorSyncEngine {
             predictionTargets.remove(ip)
             lastSentBrightness.remove(ip)
             lastSentTable.remove(ip)
+            lastSentDaylight.remove(ip)
             refreshPolicy.remove(ip)
         }
 

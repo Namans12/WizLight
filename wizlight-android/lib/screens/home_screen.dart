@@ -1379,6 +1379,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ]),
             ),
           ),
+        if (verifiedMac(bulb.toJson()) != null)
+          FocusRing(
+            child: CheckboxListTile(
+              title: Text(widget.isTelevision && _bulbs.length > 1
+                  ? 'Gray and white (6500 K) for ${bulb.name}'
+                  : 'Gray and white (6500 K)'),
+              subtitle: const Text('Use daylight for gray scenes on compatible lights'),
+              controlAffinity: ListTileControlAffinity.leading,
+              value: bulb.nativeWhite,
+              onChanged: (value) => _saveBulbs([
+                for (final item in _bulbs)
+                  item.ip == bulb.ip ? item.copyWith(nativeWhite: value) : item,
+              ]),
+            ),
+          ),
       ]),
     );
   }

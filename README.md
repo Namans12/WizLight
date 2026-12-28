@@ -53,9 +53,11 @@ If discovery fails, check guest Wi-Fi isolation and local UDP traffic on ports `
 
 **Brightness** follows the picture by default. On desktop, choose **Screen Sync → Overview → Brightness Mode → Constant** to set a fixed level. On Android and TV, turn off **Follow scene brightness** and set **Fixed brightness (%)**. A fixed level keeps the dimming command steady. Different hues can still look brighter or darker.
 
-**For darker shadows**, use Follow video and move **Dark Scene Floor** to 0 on desktop, or set **Minimum brightness** to 0 on Android and TV. Try 5 for a gentler change. Zero lets dark shades follow the image more closely. The bulb still has a minimum dimming level. Settings from 10 to 60 keep their previous behavior.
+**For darker shadows**, use Follow video and move **Dark Scene Floor** to 0 on desktop, or set **Minimum brightness** to 0 on Android and TV. Try 5 for a gentler change. At zero, gray scenes use dimmer white while colors keep their existing brightness curve. Fully bright colors and pure white still reach full brightness. The bulb still has a minimum dimming level. Settings from 10 to 60 keep their previous behavior.
 
-**Neutral scenes** can use a light’s native daylight mode on desktop. Under **Color & capture**, choose a saved light for **Gray and white (6500 K)** if gray looks tinted. Use a bulb that supports 6500 K. Choose **Off** to restore the usual color mapping. This setting leaves the saved calibration and rose correction intact.
+**Balanced gray** uses your light's daylight setting. Choose **Gray and white (6500 K)** under **Color & capture** on desktop, or on the verified light in Android or TV. Use a light that supports 6500 K. With Follow video and the dark scene slider at 0, dark, medium and light gray (RGB values of 80, 166 and 220 per channel) request 14%, 39% and 71% dimming. Turn daylight off to use the regular color mapping without losing calibration or rose correction.
+
+**Low-latency link** on desktop checks the bulb's state during sync. After a slow reply it can briefly keep two status requests in flight. This uses additional local Wi-Fi traffic. The bulb's reply confirms its reported state. Its visible transition can finish later.
 
 **Protected video** can appear blank during screen sharing. WizLight holds the last colour on blank captures. Visible menus and overlays can still affect the lights. Stop sync to suspend updates.
 

@@ -18,7 +18,8 @@ internal fun parseSyncTargets(rawJson: String): List<ColorSyncEngine.BulbTarget>
         val ip = item.optString("ip")
         if (ip.isBlank() || !item.optBoolean("screenSyncEnabled", true)) return@mapNotNull null
         val roseMac = if (item.optBoolean("roseTrim", false)) normalizedMac(item.optString("mac")) else null
-        ColorSyncEngine.BulbTarget(ip, RegionLayout.normalize(item.optString("region")), roseMac)
+        val whiteMac = if (item.optBoolean("nativeWhite", false)) normalizedMac(item.optString("mac")) else null
+        ColorSyncEngine.BulbTarget(ip, RegionLayout.normalize(item.optString("region")), roseMac, whiteMac)
     }.distinctBy { it.ip }
 }
 

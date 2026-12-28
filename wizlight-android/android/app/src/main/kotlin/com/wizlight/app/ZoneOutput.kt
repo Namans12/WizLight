@@ -37,9 +37,12 @@ internal class ZoneDimming {
     fun reset() = policies.clear()
 
     /** region -> (average value 0..1, peak channel of the region's colour). */
-    fun update(regions: Map<String, Pair<Double, Int>>, floor: Int, follow: Boolean, fixedBrightness: Int = 100): Map<String, Int> =
+    fun update(
+        regions: Map<String, Pair<Double, Int>>, floor: Int, follow: Boolean,
+        fixedBrightness: Int = 100, neutral: Map<String, Double> = emptyMap(),
+    ): Map<String, Int> =
         regions.mapValues { (region, stats) ->
-            policies.getOrPut(region) { DimmingPolicy() }.value(stats.first, floor, stats.second, follow, fixedBrightness)
+            policies.getOrPut(region) { DimmingPolicy() }.value(stats.first, floor, stats.second, follow, fixedBrightness, neutral[region] ?: 0.0)
         }
 
     companion object {

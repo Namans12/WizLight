@@ -22,6 +22,28 @@ class WizOutputPolicyTest {
         assertEquals(135, DimmingPolicy().value(80 / 255.0, 43, 80, true))
     }
 
+    @Test fun graysDimSeparatelyFromSaturatedColors() {
+        for ((value, expected) in listOf(80 to 35, 166 to 100, 220 to 180, 255 to 255)) {
+            assertEquals(expected, DimmingPolicy().value(value / 255.0, 0, value, true, neutral = 1.0))
+            assertEquals(102, DimmingPolicy().value(value / 255.0, 0, value, false, 40, 1.0))
+        }
+        val zones = mapOf("left" to (80 / 255.0 to 80), "right" to (80 / 255.0 to 80))
+        assertEquals(mapOf("left" to 35, "right" to 80),
+            ZoneDimming().update(zones, 0, true, neutral = mapOf("left" to 1.0)))
+        assertEquals(135, DimmingPolicy().value(80 / 255.0, 43, 80, true, neutral = 1.0))
+    }
+
+    @Test fun daylightOnlyForNeutralDriveAndMatchesBalancedGrays() {
+        assertTrue(WizOutputPolicy.isNeutralDrive(255, 254, 255))
+        assertFalse(WizOutputPolicy.isNeutralDrive(0, 0, 0))
+        assertFalse(WizOutputPolicy.isNeutralDrive(255, 249, 240))
+        assertFalse(WizOutputPolicy.isNeutralDrive(0, 255, 0))
+        for ((drive, percent) in listOf(35 to 14, 100 to 39, 180 to 71)) {
+            assertEquals("""{"method":"setPilot","params":{"state":true,"temp":6500,"dimming":$percent}}""",
+                WizOutputPolicy.daylightPacket(drive))
+        }
+    }
+
     @Test fun packetIncludesWhitesAndGlobalDimmingButOffDoesNot() {
         val packet = WizOutputPolicy.packet(intArrayOf(8, 16, 24, 32, 40), 102)
         assertTrue(packet.contains("\"c\":32,\"w\":40,\"dimming\":40"))

@@ -234,6 +234,19 @@ class EngineSettingsTest {
         assertTrue(brightness(true) < 255)
     }
 
+    @Test fun balancedGrayChangesOnlyNeutralFramesAtZeroFloor() {
+        for ((level, expected) in listOf(80 to 35, 166 to 100, 220 to 180)) {
+            val rig = Rig { bulbTargets = twoLamps; minBrightness = 0; brightnessFollow = true }
+            assertTrue(rig.frame(single(level, level, level), n))
+            assertEquals(expected, rig.engine.outputBrightness)
+        }
+        for ((green, expected) in listOf(50 to 50, 255 to 255)) {
+            val rig = Rig { bulbTargets = twoLamps; minBrightness = 0; brightnessFollow = true }
+            assertTrue(rig.frame(single(0, green, 0), n))
+            assertEquals(expected, rig.engine.outputBrightness)
+        }
+    }
+
     @Test fun fixedLevelIsIndependentOfSceneAndRegion() {
         val rig = Rig { bulbTargets = twoLamps; brightnessFollow = false; fixedBrightness = 40 }
         for (level in listOf(255, 50, 210)) {

@@ -103,8 +103,11 @@ internal class BulbProfileProbe(
     }
 
     /** Only opted-in RGBW lamps need a second, read-only identity probe. */
-    fun matchesRoseLamp(ip: String, expected: String): Boolean {
-        if (ip !in singleWhite) return false
+    fun matchesRoseLamp(ip: String, expected: String): Boolean =
+        ip in singleWhite && matchesWhiteLamp(ip, expected)
+
+    fun matchesWhiteLamp(ip: String, expected: String): Boolean {
+        if (ip !in singleWhite && results[ip] != WhiteLayout.DUAL) return false
         identities[ip]?.let { return it == expected }
         if (clock() < (retryIdentity[ip] ?: 0L) || !checking.add(ip)) return false
         try {

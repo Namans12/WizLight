@@ -12,6 +12,7 @@ class WizBulb {
     this.region = 'left',
     this.screenSyncEnabled = true,
     this.roseTrim = false,
+    this.nativeWhite = false,
   });
 
   final String ip;
@@ -20,6 +21,7 @@ class WizBulb {
   final String region;
   final bool screenSyncEnabled;
   final bool roseTrim;
+  final bool nativeWhite;
 
   WizBulb copyWith({
     String? ip,
@@ -28,6 +30,7 @@ class WizBulb {
     String? region,
     bool? screenSyncEnabled,
     bool? roseTrim,
+    bool? nativeWhite,
   }) {
     return WizBulb(
       ip: ip ?? this.ip,
@@ -36,6 +39,7 @@ class WizBulb {
       region: region ?? this.region,
       screenSyncEnabled: screenSyncEnabled ?? this.screenSyncEnabled,
       roseTrim: roseTrim ?? this.roseTrim,
+      nativeWhite: nativeWhite ?? this.nativeWhite,
     );
   }
 
@@ -47,6 +51,7 @@ class WizBulb {
       'region': region,
       'screenSyncEnabled': screenSyncEnabled,
       if (roseTrim) 'roseTrim': true,
+      if (nativeWhite) 'nativeWhite': true,
     };
   }
 
@@ -62,6 +67,7 @@ class WizBulb {
           : 'left',
       screenSyncEnabled: json['screenSyncEnabled'] != false,
       roseTrim: json['roseTrim'] == true,
+      nativeWhite: json['nativeWhite'] == true,
     );
   }
 
@@ -129,6 +135,7 @@ class WizBulb {
               region: known.region,
               screenSyncEnabled: known.screenSyncEnabled,
               roseTrim: known.roseTrim && _identity(known.mac) != null,
+              nativeWhite: known.nativeWhite && _identity(known.mac) != null,
             );
     }
     return [

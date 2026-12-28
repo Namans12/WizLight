@@ -19,11 +19,14 @@ class BulbProfileProbeTest {
         ).use { probe ->
             assertEquals(WhiteLayout.SINGLE, waitFor(probe, "fallback"))
             assertTrue(!probe.matchesRoseLamp("fallback", mac))
+            assertTrue(!probe.matchesWhiteLamp("fallback", mac))
             assertEquals(WhiteLayout.SINGLE, waitFor(probe, "single"))
             assertEquals(0, calls.get())
             val end = System.currentTimeMillis() + 3000
             while (!probe.matchesRoseLamp("single", mac) && System.currentTimeMillis() < end) Thread.sleep(5)
             assertTrue(probe.matchesRoseLamp("single", mac))
+            assertTrue(probe.matchesWhiteLamp("single", mac))
+            assertTrue(!probe.matchesWhiteLamp("single", "123456789012"))
             assertTrue(!probe.matchesRoseLamp("single", "123456789012"))
             assertEquals(1, calls.get())
         }
