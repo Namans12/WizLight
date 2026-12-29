@@ -350,6 +350,31 @@ void main() {
         tester.widget<Slider>(_slider('Minimum brightness')).onChanged, isNull);
   });
 
+  testWidgets(
+      'black preferences and session switch reach the live screen engine',
+      (tester) async {
+    final calls = await _pumpHome(tester,
+        runningBackend: 'screen',
+        onUpdateSettings: (_) => {'accepted': true, 'restartRequired': []});
+    final local = find.text('Local video this session');
+    await tester.ensureVisible(local);
+    await tester.tap(local);
+    await tester.pumpAndSettle();
+    dynamic latest() =>
+        calls.lastWhere((c) => c.method == 'updateSettings').arguments;
+    expect(latest()['localVideo'], isTrue);
+    expect(latest()['blackSceneMode'], 'cinematic');
+    final mode = find.text('Cinematic').first;
+    await tester.ensureVisible(mode);
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hold last color').last);
+    await tester.pumpAndSettle();
+    expect(latest()['blackSceneMode'], 'hold');
+    expect(latest()['localVideo'], isFalse);
+    expect(local, findsNothing);
+  });
+
   testWidgets('PQ disables redundant source conversion until SDR fallback',
       (tester) async {
     await _pumpHome(tester, runningBackend: 'screen');

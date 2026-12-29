@@ -159,6 +159,7 @@ class OptimizedCaptureConfig(CaptureConfig):
     # "follow": bulb dimming tracks scene brightness (black -> off).
     # "constant": dimming pinned at sync_brightness; black holds last color.
     brightness_mode: str = "follow"
+    black_scene_mode: str = "cinematic"
     sync_brightness: int = 180
     physical_color_trim: bool = False
 
@@ -850,6 +851,7 @@ def build_optimized_capture_config(
         # work is GIL-bound), so the settings-driven path never enables it.
         parallel_regions=False,
         sync_profile=str(getattr(settings, "sync_profile", "auto")),
+        black_scene_mode=getattr(settings, "black_scene_mode", "cinematic"),
         brightness_follow=bool(getattr(settings, "brightness_follow", True)),
         brightness_mode=str(getattr(settings, "brightness_mode", None) or ("follow" if getattr(settings, "brightness_follow", True) else "constant")),
         sync_brightness=int(getattr(settings, "sync_brightness", 180)),
@@ -1513,6 +1515,10 @@ class OptimizedScreenSync:
         self._prev_loop_image: Optional[np.ndarray] = None
         self._frame_unchanged = False
         self._black_since: Optional[float] = None
+        self._black_start: dict[str, tuple[tuple[int, int, int] | None, int]] = {}
+        # Only explicit opt-in during a running session can classify a
+        # totally black projection as local video. Never write this to disk.
+        self.local_video = False
         self._output_brightness = (
             255 if self.config.brightness_mode == "follow" else int(self.config.sync_brightness)
         )
@@ -1594,6 +1600,8 @@ class OptimizedScreenSync:
             self._scene_neutral = 0.0
             self._scene_luma = 0.0
             self._black_since = None
+            self._black_start.clear()
+            self.local_video = False
             self._output_brightness = (
                 255 if self.config.brightness_mode == "follow" else int(self.config.sync_brightness)
             )
@@ -1639,6 +1647,7 @@ class OptimizedScreenSync:
     
     def stop(self) -> None:
         """Stop screen sync and release resources."""
+        self.local_video = False
         self._running = False
         
         if self._thread:
@@ -1878,6 +1887,31 @@ class OptimizedScreenSync:
         self._image_memo_state = memo
         return memo
 
+    def _black_targets(self, elapsed: float) -> dict[str, tuple[int, int, int]]:
+        mode = self.config.black_scene_mode
+        if self.config.brightness_mode != "follow" or mode == "hold" or elapsed < 0.4:
+            return {}
+        keys = ("all",) if self._effective_mode == "single" else self.config.active_regions
+        # Preserve each lamp's previous hue. Recompute from the starting
+        # level, never from the last fade step, so the duration is FPS independent.
+        progress = min(1.0, (elapsed - 0.4) / 0.3)
+        off = elapsed >= 0.7 and mode != "ambient"
+        targets = {}
+        with self._stats_lock:
+            for key in keys:
+                color, initial = self._black_start.setdefault(key, (
+                    self._last_sent_colors.get(key, self._current_colors.get(key)),
+                    self._last_sent_brightness.get(key, self._output_brightness_by_key.get(key, 26)),
+                ))
+                if not off and (not color or not any(color)):
+                    continue
+                level = round(initial + (26 - initial) * progress)
+                self._output_brightness_by_key[key] = 0 if off else max(26, level)
+                targets[key] = (0, 0, 0) if off else color
+            if targets:
+                self._output_brightness = max(self._output_brightness_by_key[k] for k in targets)
+        return targets
+
     def _extract_colors(self, image: np.ndarray) -> dict[str, tuple[int, int, int]]:
         """Extract colors from image, using parallel processing if enabled.
 
@@ -1928,14 +1962,16 @@ class OptimizedScreenSync:
         else:
             self._black_since = None
         if is_black and self._black_since is not None:
-            if not follow or now - self._black_since < 0.7:
-                # Hold both hue and brightness until follow-mode black has
-                # persisted; ordinary extraction of exact black would bypass
-                # the persistence guard and turn the lamp off on a scene cut.
-                return {}
-            if self._effective_mode == "single":
-                return {"all": (0, 0, 0)}
-            return {region: (0, 0, 0) for region in self.config.active_regions}
+            return self._black_targets(now - self._black_since)
+        if self._black_start:
+            # Snap to the returning picture, including when it is the same
+            # hue as the last frame before the fade.
+            self._black_start.clear()
+            self._smoothed_brightness.clear()
+            self._color_predictor.clear()
+            with self._stats_lock:
+                self._current_colors.clear()
+                self._last_sent_colors.clear()
 
         if self._effective_mode == "single":
             color = memo["single"]
@@ -2146,7 +2182,7 @@ class OptimizedScreenSync:
     def queue_tuning(self, settings) -> None:
         """Take one snapshot of non-structural edits, leaving capture and transport intact."""
         values = {key: getattr(settings, key) for key in (
-            "brightness_mode", "sync_brightness", "min_brightness", "color_boost",
+            "brightness_mode", "black_scene_mode", "sync_brightness", "min_brightness", "color_boost",
             "smoothing", "predictive_smoothing", "sync_profile",
         )}
         with self._stats_lock:
@@ -2167,7 +2203,13 @@ class OptimizedScreenSync:
                 capture_end = time.perf_counter()
                 # Do this before cropping or normalizing. A subtitle or toolbar
                 # alone can otherwise become a full-intensity ambient colour.
-                if image is None or _blank_projection(image):
+                blank = image is None or _blank_projection(image)
+                # Missing images, controls over black and even isolated flashes
+                # stay behind the capture guard. Require a prior real picture.
+                if (blank and image is not None and self.local_video and not held
+                        and self._current_colors and not np.any(image[:, :, :3])):
+                    blank = False
+                if blank:
                     if not held:
                         if self.on_capture_hold is not None:
                             self.on_capture_hold()
@@ -2177,6 +2219,7 @@ class OptimizedScreenSync:
                         self._crop_state = None
                         self._prev_observed_targets.clear()
                         self._smoothed_brightness.clear()
+                        self._black_start.clear()
                         with self._stats_lock:
                             self._current_colors.clear()
                             self._last_sent_colors.clear()
@@ -2248,12 +2291,7 @@ class OptimizedScreenSync:
                 with self._stats_lock:
                     self._send_delta_threshold_value = send_threshold
                 for key, target in target_colors.items():
-                    black_off = (
-                        self.config.brightness_mode == "follow"
-                        and self._black_since is not None
-                        and now - self._black_since >= 0.7
-                        and target == (0, 0, 0)
-                    )
+                    black_step = bool(self._black_start)
                     with self._stats_lock:
                         current = self._current_colors.get(key, target)
                         previous = self._current_colors.get(key)
@@ -2267,7 +2305,7 @@ class OptimizedScreenSync:
                     self._prev_observed_targets[key] = observed_target
                     jump = (
                         not scene_cut
-                        and not black_off
+                        and not black_step
                         and had_current
                         and last_observed is not None
                         and self._motion_detector.last_diff >= _JUMP_MIN_FRAME_DIFF
@@ -2277,7 +2315,7 @@ class OptimizedScreenSync:
                     if jump:
                         with self._stats_lock:
                             self._jump_snaps += 1
-                    if self._effective_mode == "single" and key == "all" and not jump:
+                    if self._effective_mode == "single" and key == "all" and not jump and not black_step:
                         # No hold on cuts, in action profile (kills responsiveness),
                         # or on neutral scenes (holding tints B&W content).
                         skip_hold = (
@@ -2292,7 +2330,7 @@ class OptimizedScreenSync:
                     # smoothed output back into prediction creates momentum
                     # even after the scene has stopped or reversed.
                     # Apply predictive smoothing
-                    if prediction_weight > 0.0 and not black_off and not jump:
+                    if prediction_weight > 0.0 and not black_step and not jump:
                         predicted = self._color_predictor.predict(key, target)
                         # Blend predicted with target
                         target = tuple(
@@ -2302,7 +2340,7 @@ class OptimizedScreenSync:
 
                     # Smooth transition — perceptually-uniform Oklab lerp with a
                     # hard snap once within ~0.4 JND (kills the EMA's long tail).
-                    if black_off or not had_current or smoothing_factor >= 1.0 or jump:
+                    if black_step or not had_current or smoothing_factor >= 1.0 or jump:
                         smoothed = tuple(int(v) for v in target)
                     else:
                         smoothed = lerp_oklab8(current, target, smoothing_factor)
@@ -2318,7 +2356,7 @@ class OptimizedScreenSync:
                     with self._stats_lock:
                         last_sent = self._last_sent_colors.get(key)
                         last_sent_at = self._last_color_send_at.get(key)
-                    if last_sent is None or scene_cut or jump:
+                    if last_sent is None or scene_cut or jump or (black_step and last_sent != smoothed):
                         delta = float("inf")
                     else:
                         delta = oklab_distance8(smoothed, last_sent) * OKLAB_DELTA_SCALE
@@ -2360,7 +2398,7 @@ class OptimizedScreenSync:
                         last_level = self._last_sent_brightness.get(key)
                         if (
                             last_level is not None
-                            and abs(level - last_level) >= 5
+                            and abs(level - last_level) >= (1 if self._black_start else 5)
                             and key in self._current_colors
                         ):
                             changed_colors[key] = self._current_colors[key]
@@ -2541,6 +2579,7 @@ class OptimizedScreenSync:
                 "syncProfile": self.config.sync_profile,
                 "brightness_mode": self.config.brightness_mode,
                 "brightnessMode": self.config.brightness_mode,
+                "blackSceneMode": self.config.black_scene_mode,
                 "output_brightness": self._output_brightness,
                 "outputBrightness": self._output_brightness,
                 "capture_looks_black": self._capture_looks_black_locked(),

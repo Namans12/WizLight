@@ -172,6 +172,7 @@ def test_verified_zone_sync_start_mapping_hold_and_shutdown(window, monkeypatch)
 @pytest.mark.parametrize("floor", [0, 55])
 def test_preview_tuning_survives_reload_and_reaches_capture(window, floor):
     window.fps.setValue(12)
+    window.black_menu.setCurrentIndex(window.black_menu.findData("ambient"))
     window.floor.setValue(floor)
     window.setting("smoothing", .47)
     window.setting("color_boost", 1.6)
@@ -183,6 +184,8 @@ def test_preview_tuning_survives_reload_and_reaches_capture(window, floor):
     assert (capture.smoothing, capture.color_boost) == (.47, 1.6)
     assert not capture.ignore_letterbox
     assert capture.min_brightness == floor
+    assert capture.black_scene_mode == "ambient"
+    assert not window.local_video.isEnabled()
     assert (window.floor.minimum(), window.floor.maximum()) == (0, 60)
 
 

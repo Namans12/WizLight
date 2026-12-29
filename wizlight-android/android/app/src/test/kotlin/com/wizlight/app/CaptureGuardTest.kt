@@ -8,6 +8,15 @@ class CaptureGuardTest {
     private val blue = IntArray(32 * 32) { 0xff44aaff.toInt() }
     private val black = IntArray(32 * 32) { 0xff000000.toInt() }
 
+    @Test fun localPlaybackAllowsOnlyPureBlackAndNeverOverridesAnActiveHold() {
+        val guard = CaptureGuard()
+        assertTrue(guard.accept(black, 32, 1, localVideo = true))
+        val overlay = black.copyOf().apply { this[0] = 0xffffffff.toInt() }
+        assertFalse(guard.accept(overlay, 32, 2, localVideo = true))
+        assertFalse(guard.accept(black, 32, 3, localVideo = true))
+        assertFalse(CaptureGuard().accept(black, 32, 1))
+    }
+
     @Test fun noReplayOrIsolatedFlashDuringBlanks() {
         assertTrue(guard.accept(blue, 32, 5))
         assertTrue(guard.canReplay(450))

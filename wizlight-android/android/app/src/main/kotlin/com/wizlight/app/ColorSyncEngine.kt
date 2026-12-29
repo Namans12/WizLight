@@ -78,6 +78,8 @@ class ColorSyncEngine {
     private var whiteTargets: Map<String, String> = emptyMap()
     private var roseTargets: Map<String, String> = emptyMap()
     var syncProfile = "auto"        // "auto" | "cinema" | "action"
+    var blackSceneMode = "cinematic"
+    var localVideo = false
     var fixedBrightness = 100      // percent when scene tracking is off
     var brightnessFollow = true     // bulb brightness tracks scene luma
 
@@ -105,7 +107,8 @@ class ColorSyncEngine {
         private set
     var captureLooksBlack = false
         private set
-    private var blackSinceMs = 0L
+    private var blackSinceMs: Long? = null
+    private val blackStartLevels = mutableMapOf<String, Int>()
     private var currentBrightnessFactor = 1.0
     private val dimmingPolicy = DimmingPolicy()
     // Zone mode: every region keeps its own neutral strength, value and dimming smoothing
@@ -240,7 +243,9 @@ class ColorSyncEngine {
         sceneNeutral = 0.0
         sceneLuma = 0.0
         captureLooksBlack = false
-        blackSinceMs = 0L
+        blackSinceMs = null
+        blackStartLevels.clear()
+        localVideo = false
         currentBrightnessFactor = 1.0
         dimmingPolicy.reset()
         regionDimming.reset()
@@ -286,6 +291,8 @@ class ColorSyncEngine {
         val offs = removedTargetIps(bulbTargets, targets).associateWith { WizOutputPolicy.OFF_PACKET }
         if (offs.isEmpty()) outputSender?.invalidate() else outputSender?.invalidateThenOffer(offs)
         for (ip in offs.keys) { currentOutputColors.remove(ip); predictionTargets.remove(ip); refreshPolicy.remove(ip) }
+        blackStartLevels.clear()
+        blackSinceMs = null
         bulbTargets = targets
         for (target in targets) profileProbe?.layoutOf(target.ip)  // start probing early
         effectiveMode = mode
@@ -325,7 +332,7 @@ class ColorSyncEngine {
             adaptiveFps = adaptiveFps, predictiveSmoothing = predictiveSmoothing, ignoreLetterbox = ignoreLetterbox,
             sourceColorSpace = requestedColorSpace, hdrToneMapping = requestedHdrToneMapping,
             hdrCapture = hdrCapture, syncProfile = syncProfile, brightnessFollow = brightnessFollow,
-            fixedBrightness = fixedBrightness,
+            fixedBrightness = fixedBrightness, blackSceneMode = blackSceneMode, localVideo = localVideo,
         )
 
     /**
@@ -347,6 +354,8 @@ class ColorSyncEngine {
             dimmingPolicy.reset()
             regionDimming.reset()
         }
+        blackSceneMode = s.blackSceneMode
+        localVideo = s.localVideo
         brightnessFollow = s.brightnessFollow
         fixedBrightness = s.fixedBrightness
         syncProfile = s.syncProfile
@@ -365,6 +374,8 @@ class ColorSyncEngine {
 
     /** Smoothing history, prediction and dimming memory belong to the old mode; lamps resend at once. */
     private fun resetPerLampState() {
+        blackSinceMs = null
+        blackStartLevels.clear()
         previousSingleColor = null
         predictionTargets.clear()
         currentOutputColors.clear()
@@ -528,6 +539,39 @@ class ColorSyncEngine {
         }
     }
 
+    fun normalizeBlackSceneMode(raw: String?): String = when (raw) {
+        "ambient", "hold" -> raw
+        else -> "cinematic"
+    }
+
+    // Preserve each lamp's queued hue, white selection and calibrated table.
+    private fun submitBlack(nowMs: Long): Boolean {
+        val start = blackSinceMs ?: nowMs.also { blackSinceMs = it }
+        val elapsed = nowMs - start
+        if (!brightnessFollow || blackSceneMode == "hold" || elapsed < 400L) return false
+        val off = elapsed >= 700L && blackSceneMode == "cinematic"
+        val progress = ((elapsed - 400L) / 300.0).coerceAtMost(1.0)
+        val levels = mutableMapOf<String, Int>()
+        val payloads = linkedMapOf<String, ByteArray>()
+        for ((ip, color) in lastSentColors) {
+            val initial = blackStartLevels.getOrPut(ip) { lastSentBrightness[ip] ?: 26 }
+            val level = if (off) 0 else (initial + (26 - initial) * progress).roundToInt()
+            if (level == lastSentBrightness[ip] && !refreshPolicy.due(ip, nowMs)) continue
+            levels[ip] = level
+            payloads[ip] = when {
+                off -> WizOutputPolicy.OFF_PACKET
+                ip in lastSentDaylight -> WizOutputPolicy.daylightPacket(level).toByteArray()
+                else -> makeColorPayload(color, lastSentTable[ip], level)
+            }
+        }
+        if (payloads.isEmpty() || !offerBatch(payloads)) return false
+        lastSentBrightness.putAll(levels)
+        outputBrightness = lastSentBrightness.values.maxOrNull() ?: 0
+        for (ip in levels.keys) refreshPolicy.markQueued(ip, nowMs)
+        updatesSent++
+        return true
+    }
+
     fun normalizeSyncProfile(raw: String?): String {
         return when (raw?.lowercase()) {
             "auto", "cinema", "action" -> raw.lowercase()
@@ -604,26 +648,14 @@ class ColorSyncEngine {
         // blue/red weights wrongly dim full-intensity saturated colors.
         currentBrightnessFactor = Math.pow((avgValue / 0.32).coerceIn(0.0, 1.0), 0.8)
 
-        // Black handling: turning the bulb off requires the black to PERSIST
-        // (~0.7s) so brief fades don't flicker the power state — and because
-        // DRM apps / HDMI inputs capture as permanent black, we surface a
-        // "capture looks black" flag after 3s so the UI can explain that the
-        // content is not capturable instead of silently going dark.
+        // Blank projections are filtered separately by CaptureGuard.
+        // The USB player supplies decoded video, so real black is usable.
         val isBlackFrame = avgLuma < 0.015 && sceneNeutral > 0.7
-        if (isBlackFrame) {
-            if (blackSinceMs == 0L) blackSinceMs = nowMs
-        } else {
-            blackSinceMs = 0L
-        }
-        captureLooksBlack = isBlackFrame && (nowMs - blackSinceMs) > 3000L
-        if (isBlackFrame && (!brightnessFollow || nowMs - blackSinceMs < 700L)) return false
-        val extractedTargets: Map<String, RgbColor> =
-            if (brightnessFollow && isBlackFrame && (nowMs - blackSinceMs) >= 700L) {
-                // Sustained true black: payload of zeros -> state:false (off).
-                grids.keys.associateWith { RgbColor(0, 0, 0) }
-            } else {
-                extractTargetColors(grids, size, motionScore)
-            }
+        captureLooksBlack = false
+        if (isBlackFrame) return submitBlack(nowMs)
+        blackSinceMs = null
+        if (blackStartLevels.isNotEmpty()) resetPerLampState()
+        val extractedTargets = extractTargetColors(grids, size, motionScore)
         val peak = extractedTargets.values.maxOfOrNull { max(it.r, max(it.g, it.b)) } ?: 0
         if (!brightnessFollow && peak < 24) return false
         regionBrightness.clear()
@@ -778,6 +810,8 @@ class ColorSyncEngine {
             "sceneLuma" to sceneLuma,
             "syncProfile" to syncProfile,
             "brightnessFollow" to brightnessFollow,
+            "blackSceneMode" to blackSceneMode,
+            "localVideo" to localVideo,
             "fixedBrightness" to fixedBrightness,
             "captureLooksBlack" to captureLooksBlack,
             "targetColors" to lastTargetColors.mapValues { listOf(it.value.r, it.value.g, it.value.b) },

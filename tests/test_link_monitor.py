@@ -96,6 +96,15 @@ def test_expected_state_and_matching_cover_on_off_and_dimming():
     assert not udp.pilot_state_matches({"success": False}, off)
 
 
+def test_stale_reply_does_not_suppress_the_sender_burst(monkeypatch):
+    monitor = object.__new__(udp.BulbLinkMonitor)
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: 1.0)
+    monitor._last_reply_at = 1.0 - .023  # measured at the delayed blue-to-red cut
+    assert not monitor.is_hot()
+    monitor._last_reply_at = 1.0 - .005
+    assert monitor.is_hot()
+
+
 def test_link_confirms_update_and_cancels_blind_retries(bulb, monkeypatch):
     monkeypatch.setattr(udp, "_SETTLED_RETRY_DELAYS", (0.15, 0.3))
     pool = udp.FastBulbSenderPool(max_send_hz=1000, prewarm_ips=["127.0.0.1"], keep_awake=True)

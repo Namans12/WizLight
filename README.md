@@ -59,7 +59,9 @@ If discovery fails, check guest Wi-Fi isolation and local UDP traffic on ports `
 
 **Low-latency link** on desktop checks the bulb's state during sync. After a slow reply it can briefly keep two status requests in flight. This uses additional local Wi-Fi traffic. The bulb's reply confirms its reported state. Its visible transition can finish later.
 
-**Protected video** can appear blank during screen sharing. WizLight holds the last colour on blank captures. Visible menus and overlays can still affect the lights. Stop sync to suspend updates.
+**Black scenes** appears beside the brightness controls on desktop, Android and Android TV. In Follow mode, brief cuts under 0.4 seconds leave the light alone. Cinematic (default) fades the previous color and switches off at about 0.7 seconds of sustained black. Ambient fades to 10% and stays on. Hold last color preserves both color and brightness. Fixed brightness always holds. Normal dark colors still use the scene brightness curve.
+
+**Local video** is optional during a running screen sync session. By default a completely black screen capture holds the lights because protected video can look identical to a black frame. For an unprotected local movie, start sync with a visible picture, then enable Local video for this session to apply the selected mode to pure black. Turn it off before opening a protected app. It resets when sync stops. The built-in Android and TV USB player uses the decoded picture directly and needs no switch. Missing frames and overlay-only captures remain guarded. Visible menus can still affect the lights.
 
 ## Run from source
 

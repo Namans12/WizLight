@@ -10,12 +10,43 @@ void main() {
 
   // Same keys the Kotlin side reads (ScreenCaptureService.EXTRA_*).
   const nativeKeys = <String>{
-    'mode', 'minFps', 'maxFps', 'smoothing', 'sampleSize', 'colorBoost',
-    'edgeWeight', 'colorAlgorithm', 'minBrightness', 'minColorDelta',
-    'adaptiveFps', 'predictiveSmoothing', 'ignoreLetterbox',
-    'sourceColorSpace', 'hdrToneMapping', 'hdrCapture', 'syncProfile',
-    'brightnessFollow', 'fixedBrightness',
+    'mode',
+    'minFps',
+    'maxFps',
+    'smoothing',
+    'sampleSize',
+    'colorBoost',
+    'edgeWeight',
+    'colorAlgorithm',
+    'minBrightness',
+    'minColorDelta',
+    'adaptiveFps',
+    'predictiveSmoothing',
+    'ignoreLetterbox',
+    'sourceColorSpace',
+    'hdrToneMapping',
+    'hdrCapture',
+    'syncProfile',
+    'brightnessFollow',
+    'fixedBrightness',
+    'blackSceneMode',
   };
+
+  test('black modes persist but the local playback override never does', () {
+    for (final mode in ['cinematic', 'ambient', 'hold']) {
+      final saved = SyncSettings(blackSceneMode: mode).toJson();
+      expect(SyncSettings.fromJson(saved).blackSceneMode, mode);
+      expect(saved.containsKey('localVideo'), isFalse);
+      expect(
+          SyncSettings.fromJson({...saved, 'localVideo': true})
+              .toMethodArgs(bulbs)
+              .containsKey('localVideo'),
+          isFalse);
+    }
+    expect(SyncSettings.fromJson({}).blackSceneMode, 'cinematic');
+    expect(SyncSettings.fromJson({'blackSceneMode': 'unknown'}).blackSceneMode,
+        'cinematic');
+  });
 
   test('every setting is sent to the native side under the key it reads', () {
     final args = const SyncSettings().toMethodArgs(bulbs);
@@ -44,6 +75,8 @@ void main() {
       'hdrToneMapping': const SyncSettings().copyWith(hdrToneMapping: true),
       'hdrCapture': const SyncSettings().copyWith(hdrCapture: true),
       'syncProfile': const SyncSettings().copyWith(syncProfile: 'action'),
+      'blackSceneMode':
+          const SyncSettings().copyWith(blackSceneMode: 'ambient'),
       'fixedBrightness': const SyncSettings().copyWith(fixedBrightness: 42),
       'brightnessFollow':
           const SyncSettings().copyWith(brightnessFollow: false),

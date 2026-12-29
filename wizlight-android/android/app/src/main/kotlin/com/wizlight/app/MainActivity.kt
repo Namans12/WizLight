@@ -228,6 +228,7 @@ class MainActivity : FlutterActivity() {
         putExtra(ScreenCaptureService.EXTRA_HDR_TONE_MAPPING, call.argument<Boolean>("hdrToneMapping") ?: false)
         putExtra(ScreenCaptureService.EXTRA_HDR_CAPTURE, call.argument<Boolean>("hdrCapture") ?: false)
         putExtra(ScreenCaptureService.EXTRA_SYNC_PROFILE, call.argument<String>("syncProfile") ?: "auto")
+        putExtra(ScreenCaptureService.EXTRA_BLACK_SCENE_MODE, call.argument<String>("blackSceneMode") ?: "cinematic")
         putExtra(ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW, call.argument<Boolean>("brightnessFollow") ?: true)
         putExtra(ScreenCaptureService.EXTRA_FIXED_BRIGHTNESS, call.argument<Int>("fixedBrightness") ?: 100)
     }

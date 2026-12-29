@@ -333,6 +333,14 @@ class Preview(QMainWindow, DesktopActions):
         self.choice(source, "Motion", "sync_profile", [(p, p.title()) for p in ("auto", "cinema", "action")])
         self.choice(source, "Color model", "mixing_model", [("heuristic", "Heuristic"), ("physical", "Physical")])
         self.choice(source, "Brightness", "brightness_mode", [("follow", "Follow video"), ("constant", "Fixed")])
+        self.black_menu = self.choice(source, "Black scenes", "black_scene_mode", [
+            ("cinematic", "Cinematic"), ("ambient", "Ambient"), ("hold", "Hold last color")
+        ])
+        self.local_video = QCheckBox("Local video · this session only")
+        self.local_video.setToolTip("Treat pure black as video. Start sync first. Leave off for protected apps.")
+        self.local_video.toggled.connect(self.change_local_video)
+        source.addWidget(self.local_video)
+        self.refresh_black_controls()
         source.addStretch()
         tuning = box(panels)
         tuning.addWidget(label("Fine tuning", "heading"))
@@ -544,12 +552,27 @@ class Preview(QMainWindow, DesktopActions):
             "Blank captures hold the previous color. Visible menus can still affect lights. "
             "Stop sync to end output. Rec.2020 selects a gamut only. Physical mixing depends on the bulb model.")
 
+    def change_local_video(self, enabled):
+        if self.engine:
+            self.engine.local_video = enabled
+
+    def refresh_black_controls(self):
+        settings = self.config.screen_sync
+        follow = settings.brightness_mode == "follow"
+        self.black_menu.setEnabled(follow)
+        enabled = bool(self.engine and follow and settings.black_scene_mode != "hold")
+        self.local_video.setEnabled(enabled)
+        if not enabled:
+            self.local_video.setChecked(False)
+
     def setting(self, key, value):
         setattr(self.config.screen_sync, key, value)
         if key == "brightness_mode":
             self.config.screen_sync.brightness_follow = value == "follow"
             self.fixed.setEnabled(value == "constant")
             self.floor.setEnabled(value == "follow")
+        if key in {"brightness_mode", "black_scene_mode"}:
+            self.refresh_black_controls()
         if key == "mixing_model":
             self.trim.setEnabled(value == "physical")
             self.rose_menu.setEnabled(value == "physical")
@@ -559,7 +582,7 @@ class Preview(QMainWindow, DesktopActions):
         if key == "adaptive_fps":
             self.config.screen_sync.fps = self.config.screen_sync.max_fps = self.fps.value()
         self.save_timer.start(300)
-        if self.engine and key in {"brightness_mode", "sync_brightness", "min_brightness", "color_boost",
+        if self.engine and key in {"brightness_mode", "black_scene_mode", "sync_brightness", "min_brightness", "color_boost",
                                    "smoothing", "predictive_smoothing", "sync_profile"}:
             self.engine.queue_tuning(self.config.screen_sync)
         else:
@@ -962,6 +985,7 @@ class Preview(QMainWindow, DesktopActions):
 
         def stopped(_):
             self.engine = self.transport = None
+            self.refresh_black_controls()
             self.active_ips.clear()
             self.display_states({})
             self.status.setText(reason or "Sync stopped.")
@@ -1022,6 +1046,7 @@ class Preview(QMainWindow, DesktopActions):
         def started(result):
             self.starting = False
             self.engine, self.transport, ips, mode, warning = result
+            self.refresh_black_controls()
             if self.cancel_start and not self.closing:
                 self.stop_sync("Sync cancelled.")
                 return

@@ -62,6 +62,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_HDR_TONE_MAPPING = "hdrToneMapping"
         const val EXTRA_HDR_CAPTURE = "hdrCapture"
         const val EXTRA_SYNC_PROFILE = "syncProfile"
+        const val EXTRA_BLACK_SCENE_MODE = "blackSceneMode"
         const val EXTRA_BRIGHTNESS_FOLLOW = "brightnessFollow"
         const val EXTRA_FIXED_BRIGHTNESS = "fixedBrightness"
 
@@ -321,6 +322,8 @@ class ScreenCaptureService : Service() {
                 requestedHdrToneMapping = intent.getBooleanExtra(EXTRA_HDR_TONE_MAPPING, false)
                 requestedHdrCapture = intent.getBooleanExtra(EXTRA_HDR_CAPTURE, false)
                 engine.syncProfile = engine.normalizeSyncProfile(intent.getStringExtra(EXTRA_SYNC_PROFILE))
+                engine.blackSceneMode = engine.normalizeBlackSceneMode(intent.getStringExtra(EXTRA_BLACK_SCENE_MODE))
+                engine.localVideo = false
                 engine.brightnessFollow = intent.getBooleanExtra(EXTRA_BRIGHTNESS_FOLLOW, true)
                 engine.fixedBrightness = intent.getIntExtra(EXTRA_FIXED_BRIGHTNESS, 100).coerceIn(10, 100)
                 engine.bulbTargets = bulbTargets
@@ -550,7 +553,12 @@ class ScreenCaptureService : Service() {
             val picture = sampleGrid(contentFrame, size)
             val wasHeld = guard.heldSince != null
             framesProcessed++
-            if (!guard.accept(picture, size, lastFreshFrameAtMs)) {
+            // Only a live, visible projection after a valid picture may opt in.
+            // Check the uncropped frame too, so a cropped-out toolbar still holds.
+            val localBlack = engine.localVideo && engine.lastSentColors.isNotEmpty() &&
+                picture.all { it and 0xffffff == 0 } &&
+                (contentFrame === frame || sampleGrid(frame, size).all { it and 0xffffff == 0 })
+            if (!guard.accept(picture, size, lastFreshFrameAtMs, localBlack)) {
                 latestGrids = null
                 if (!wasHeld) engine.suspendOutput()
                 // Request confirmation even if the new picture is a static menu.
@@ -671,8 +679,14 @@ class ScreenCaptureService : Service() {
 
     /** Capture thread, between frames. */
     private fun applyQueuedSettings() {
+        val localBefore = engine.localVideo
         val modeBefore = engine.effectiveMode
         val s = engine.applyPendingSettings() ?: return
+        if (localBefore && !engine.localVideo) {
+            // Never replay a formerly trusted black frame under the protected policy.
+            holdPicture("Local video ended")
+            nudgeFreshFrame()
+        }
         val letterboxChanged = s.ignoreLetterbox != ignoreLetterbox
         if (letterboxChanged) {
             cachedContentBounds = null

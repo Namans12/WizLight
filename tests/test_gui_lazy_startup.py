@@ -179,6 +179,7 @@ def test_standard_saves_tuning_without_resetting_other_settings(gui):
     import json
     gui.config.screen_sync.color_algorithm = "histogram"
     gui.ignore_letterbox_var.set(False)
+    gui._change_black_mode("Ambient")
     gui._on_fps_change(12)
     gui._on_smoothing_change(.47)
     gui._on_boost_change(1.6)
@@ -189,4 +190,6 @@ def test_standard_saves_tuning_without_resetting_other_settings(gui):
     assert (settings["max_fps"], settings["min_fps"]) == (12, 6)
     assert (settings["smoothing"], settings["color_boost"]) == (.47, 1.6)
     assert settings["color_algorithm"] == "histogram"
+    assert settings["black_scene_mode"] == "ambient"
+    assert "local_video" not in settings
     assert not settings["ignore_letterbox"]

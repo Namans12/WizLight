@@ -664,6 +664,21 @@ class WizLightModernGUI(AnimationMixin):
             text_color=("gray40", "gray60"),
         )
         self.brightness_mode_hint.pack(fill="x", padx=14, pady=(0, 6))
+        self.black_choices = {"Cinematic": "cinematic", "Ambient": "ambient", "Hold last color": "hold"}
+        ctk.CTkLabel(overview, text="Black scenes", anchor="w").pack(fill="x", padx=14)
+        self.black_menu = ctk.CTkOptionMenu(
+            overview, values=list(self.black_choices), command=self._change_black_mode
+        )
+        self.black_menu.set(next(k for k, v in self.black_choices.items()
+                                 if v == self.config.screen_sync.black_scene_mode))
+        self.black_menu.pack(fill="x", padx=14, pady=(0, 6))
+        self.local_video = ctk.CTkCheckBox(
+            overview, text="Local video only · treat pure black as video this session",
+            command=self._change_local_video, state="disabled",
+        )
+        self.local_video.pack(anchor="w", padx=14, pady=(2, 6))
+        ctk.CTkLabel(overview, text="Start sync to enable. Leave off for protected apps.",
+                     font=ctk.CTkFont(size=11)).pack(anchor="w", padx=14, pady=(0, 8))
         self.sync_brightness_label, self.sync_brightness_slider = self._slider_control(
             overview,
             "Constant Brightness",
@@ -1086,6 +1101,31 @@ class WizLightModernGUI(AnimationMixin):
         self.min_brightness_label.set(f"Dark Scene Floor: {self.min_brightness_value.get()}")
         self._queue_screen_sync_settings_save()
 
+    def _change_black_mode(self, label):
+        settings = self.config.screen_sync
+        settings.black_scene_mode = self.black_choices[label]
+        self.config.save()
+        if self.screen_sync and self.screen_sync.is_running:
+            self.screen_sync.queue_tuning(settings)
+        self._update_black_controls()
+
+    def _change_local_video(self):
+        if self.screen_sync and self.screen_sync.is_running:
+            self.screen_sync.local_video = bool(self.local_video.get())
+
+    def _update_black_controls(self):
+        follow = self.brightness_mode_labels.get(self.brightness_mode_value.get()) == "follow"
+        self.black_menu.configure(state="normal" if follow else "disabled")
+        engine = self.screen_sync
+        enabled = follow and self.black_menu.get() != "Hold last color" and engine and engine.is_running
+        self.local_video.configure(state="normal" if enabled else "disabled")
+        if enabled and engine.local_video:
+            self.local_video.select()
+        else:
+            self.local_video.deselect()
+            if engine:
+                engine.local_video = False
+
     def _brightness_mode_hint_text(self) -> str:
         if self.brightness_mode_labels.get(self.brightness_mode_value.get(), "follow") == "follow":
             return "Brightness follows the scene. Blank captures hold the last color."
@@ -1103,6 +1143,8 @@ class WizLightModernGUI(AnimationMixin):
             self.sync_brightness_slider.master.pack_forget()
         self.sync_brightness_slider.configure(state="normal" if mode == "constant" else "disabled")
         self.min_brightness_slider.configure(state="normal" if mode == "follow" else "disabled")
+        if hasattr(self, "black_menu"):
+            self._update_black_controls()
 
     def _on_brightness_mode_change(self, _value=None):
         self.brightness_mode_hint.configure(text=self._brightness_mode_hint_text())
@@ -1265,6 +1307,8 @@ class WizLightModernGUI(AnimationMixin):
                 hover_color="#991B1B" if running else "#5944C3",
             )
         self._displayed_sync_running = running
+        if hasattr(self, "black_menu"):
+            self._update_black_controls()
         if hasattr(self, "header_runtime_var"):
             self.header_runtime_var.set("Sync: running" if running else "Sync: idle")
 

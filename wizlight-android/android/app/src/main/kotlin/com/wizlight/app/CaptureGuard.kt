@@ -39,8 +39,10 @@ internal class CaptureGuard {
         return first
     }
 
-    fun accept(grid: IntArray, size: Int, now: Long): Boolean {
-        if (blank(grid, size)) {
+    fun accept(grid: IntArray, size: Int, now: Long, localVideo: Boolean = false): Boolean {
+        val trustedBlack = localVideo && heldSince == null && grid.isNotEmpty() &&
+            grid.all { it and 0xffffff == 0 }
+        if (!trustedBlack && blank(grid, size)) {
             rejectedFrames++
             reject("Black or overlay only", now)
             return false

@@ -98,10 +98,15 @@ class ScreenCaptureService {
   /// Call it whenever a setting changes while sync is running. Returns the keys that cannot be
   /// applied live and need a restart (today only `hdrCapture`), an empty set when everything took
   /// effect on the next frame, or null when there is no running session to update.
-  Future<Set<String>?> updateSettings(SyncSettings settings) async {
+  Future<Set<String>?> updateSettings(SyncSettings settings,
+      {bool localVideo = false}) async {
     final reply = await _channel.invokeMapMethod<dynamic, dynamic>(
       'updateSettings',
-      {...settings.toLiveArgs(), 'sessionId': _sessionId},
+      {
+        ...settings.toLiveArgs(),
+        'sessionId': _sessionId,
+        'localVideo': localVideo
+      },
     );
     return parseSettingsReply(reply);
   }

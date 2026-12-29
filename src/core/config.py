@@ -111,6 +111,7 @@ class ScreenSyncConfig:
     # "constant": brightness pinned at sync_brightness; only hue/sat track the
     # screen and black frames hold the last color.
     brightness_mode: Optional[str] = None
+    black_scene_mode: str = "cinematic"
     sync_brightness: int = 180
     # "heuristic" (default): channel-gain + saturation-gated white mixing.
     # "physical" (experimental): solves the bulb's actual LED-primary mixing
@@ -179,6 +180,8 @@ class ScreenSyncConfig:
         normalized_mode = str(self.brightness_mode).lower()
         self.brightness_mode = normalized_mode if normalized_mode in BRIGHTNESS_MODES else "follow"
         self.brightness_follow = self.brightness_mode == "follow"
+        if self.black_scene_mode not in ("cinematic", "ambient", "hold"):
+            self.black_scene_mode = "cinematic"
         self.sync_brightness = max(30, min(255, int(self.sync_brightness)))
         normalized_mixing_model = str(self.mixing_model).lower()
         self.mixing_model = normalized_mixing_model if normalized_mixing_model in MIXING_MODELS else "heuristic"

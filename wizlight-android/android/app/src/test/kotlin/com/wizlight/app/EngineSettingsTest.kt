@@ -42,6 +42,48 @@ class EngineSettingsTest {
     private fun bulb(ip: String, region: String) = ColorSyncEngine.BulbTarget(ip, region)
     private val twoLamps = listOf(bulb("10.0.0.1", "left"), bulb("10.0.0.2", "right"))
 
+    @Test fun blackModesFadeHoldAndResumeAtBothLamps() {
+        for (mode in listOf("cinematic", "ambient", "hold", "fixed")) {
+            val rig = Rig {
+                bulbTargets = twoLamps
+                brightnessFollow = mode != "fixed"
+                if (mode != "fixed") blackSceneMode = mode
+            }
+            val green = single(0, 255, 0)
+            val black = single(0, 0, 0)
+            assertTrue(rig.frame(green, n))
+            assertFalse(rig.frame(black, n))
+            assertFalse(rig.frame(black, n, 390))
+            if (mode == "fixed" || mode == "hold") {
+                assertFalse(rig.frame(black, n, 1500))
+                assertEquals(1, rig.batches.size)
+                continue
+            }
+            assertTrue(rig.frame(black, n, 160))
+            assertTrue(rig.batches.last().values.all { it.contains("\"dimming\":55") })
+            assertTrue(rig.frame(black, n, 150))
+            assertEquals(2, rig.batches.last().size)
+            val expected = if (mode == "cinematic") "\"state\":false" else "\"dimming\":10"
+            assertTrue(rig.batches.last().values.all { it.contains(expected) })
+            assertTrue(rig.frame(green, n))
+            assertEquals(rig.batches.first(), rig.batches.last())
+        }
+    }
+
+    @Test fun liveBlackSettingsNeverCarryLocalVideoAcrossResets() {
+        val e = ColorSyncEngine()
+        assertEquals("cinematic", e.blackSceneMode)
+        e.requestSettings(mapOf("blackSceneMode" to "ambient", "localVideo" to true)) {
+            e.liveSettings("single", 32, true, false)
+        }
+        e.applyPendingSettings()
+        assertEquals("ambient", e.blackSceneMode)
+        assertTrue(e.localVideo)
+        e.reset()
+        assertFalse(e.localVideo)
+        assertEquals("ambient", e.blackSceneMode)
+    }
+
     private fun Rig.singleColourOutput(grids: Map<String, IntArray> = single(200, 120, 80)): Map<String, String> {
         frame(grids, n)
         return batches.last()

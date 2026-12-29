@@ -268,6 +268,7 @@ class PlayerActivity : Activity() {
         engine.syncProfile = engine.normalizeSyncProfile(
             intent.getStringExtra(ScreenCaptureService.EXTRA_SYNC_PROFILE),
         )
+        engine.blackSceneMode = engine.normalizeBlackSceneMode(intent.getStringExtra(ScreenCaptureService.EXTRA_BLACK_SCENE_MODE))
         engine.brightnessFollow = intent.getBooleanExtra(ScreenCaptureService.EXTRA_BRIGHTNESS_FOLLOW, true)
         engine.fixedBrightness = intent.getIntExtra(ScreenCaptureService.EXTRA_FIXED_BRIGHTNESS, 100).coerceIn(10, 100)
         engine.bulbTargets = parseSyncTargets(intent.getStringExtra(ScreenCaptureService.EXTRA_BULBS_JSON) ?: "[]")

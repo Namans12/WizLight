@@ -57,8 +57,11 @@ _FMT_DIM = b',"dimming":%d'
 # itself does not provide.
 _LINK_QUERY = b'{"method":"getPilot","id":%d,"params":{}}'
 _LINK_REPLY_TIMEOUT = 0.3
-# A reply this recent means the bulb is still in its listening window.
-_LINK_HOT_WINDOW = 0.04
+# The monitor tolerates short gaps before overlapping its reads. For
+# suppressing the sender's loss-insurance burst, require a much fresher
+# reply: a 23 ms old reply preceded a 232 ms silence in the optical run.
+_LINK_GAP_WINDOW = 0.04
+_LINK_HOT_WINDOW = 0.012
 # After a long reply gap, keep at most two read-only requests in flight.
 # Space them out even when replies arrive in a burst. A quiet link reverts
 # to one outstanding query, and a silent bulb retains the normal backoff.
@@ -407,7 +410,9 @@ class BulbUDPSocket:
                             break
                         # Do not repeat a stale colour once a newer update is
                         # queued. The next loop iteration will send that update.
-                        if packet != self._latest_packet or (attempt and not self._queue.empty()):
+                        if packet != self._latest_packet or (
+                            attempt and (packet == self._confirmed_packet or not self._queue.empty())
+                        ):
                             break
                         success = self._send_raw(packet)
                         if success:
@@ -690,7 +695,7 @@ class BulbLinkMonitor:
                     else:
                         self._outage_resends = 0
                         self._replies += 1
-                        if now - (self._last_reply_at or sent_at) >= _LINK_HOT_WINDOW:
+                        if now - (self._last_reply_at or sent_at) >= _LINK_GAP_WINDOW:
                             overlap_until = now + _LINK_OVERLAP_DURATION
                         if self._last_reply_at:
                             gap = now - self._last_reply_at

@@ -22,6 +22,7 @@ class SyncSettings {
     this.hdrCapture = false,
     this.syncProfile = 'auto',
     this.brightnessFollow = true,
+    this.blackSceneMode = 'cinematic',
     this.fixedBrightness = 100,
   });
 
@@ -43,6 +44,7 @@ class SyncSettings {
   final bool hdrCapture;
   final String syncProfile;
   final bool brightnessFollow;
+  final String blackSceneMode;
   final int fixedBrightness;
 
   SyncSettings copyWith({
@@ -64,6 +66,7 @@ class SyncSettings {
     bool? hdrCapture,
     String? syncProfile,
     bool? brightnessFollow,
+    String? blackSceneMode,
     int? fixedBrightness,
   }) {
     return SyncSettings(
@@ -85,6 +88,7 @@ class SyncSettings {
       hdrCapture: hdrCapture ?? this.hdrCapture,
       syncProfile: syncProfile ?? this.syncProfile,
       brightnessFollow: brightnessFollow ?? this.brightnessFollow,
+      blackSceneMode: blackSceneMode ?? this.blackSceneMode,
       fixedBrightness: fixedBrightness ?? this.fixedBrightness,
     );
   }
@@ -110,6 +114,7 @@ class SyncSettings {
       'hdrCapture': hdrCapture,
       'syncProfile': syncProfile,
       'brightnessFollow': brightnessFollow,
+      'blackSceneMode': blackSceneMode,
       'fixedBrightness': fixedBrightness,
     };
   }
@@ -140,6 +145,7 @@ class SyncSettings {
       'hdrCapture': hdrCapture,
       'syncProfile': syncProfile,
       'brightnessFollow': brightnessFollow,
+      'blackSceneMode': blackSceneMode,
       'fixedBrightness': fixedBrightness,
     };
   }
@@ -177,6 +183,9 @@ class SyncSettings {
       hdrCapture: flag('hdrCapture', false),
       syncProfile: _normalizeSyncProfile(text('syncProfile', 'auto')),
       brightnessFollow: flag('brightnessFollow', true),
+      blackSceneMode: const {'ambient', 'hold'}.contains(json['blackSceneMode'])
+          ? json['blackSceneMode'] as String
+          : 'cinematic',
       fixedBrightness: number('fixedBrightness', 100).toInt().clamp(10, 100),
     );
   }

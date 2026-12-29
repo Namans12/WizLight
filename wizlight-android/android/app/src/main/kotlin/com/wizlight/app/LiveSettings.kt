@@ -25,6 +25,8 @@ internal data class LiveSettings(
     val syncProfile: String,
     val brightnessFollow: Boolean,
     val fixedBrightness: Int = 100,
+    val blackSceneMode: String = "cinematic",
+    val localVideo: Boolean = false,
 ) {
     companion object {
         /** Keys accepted by updateSettings. Same names Dart sends at start. */
@@ -32,7 +34,7 @@ internal data class LiveSettings(
             "mode", "minFps", "maxFps", "smoothing", "sampleSize", "colorBoost", "edgeWeight",
             "colorAlgorithm", "minBrightness", "minColorDelta", "adaptiveFps", "predictiveSmoothing",
             "ignoreLetterbox", "sourceColorSpace", "hdrToneMapping", "hdrCapture", "syncProfile",
-            "brightnessFollow", "fixedBrightness",
+            "brightnessFollow", "fixedBrightness", "blackSceneMode", "localVideo",
         )
 
         /** Settings that cannot change without rebuilding the ImageReader (a restart). */
@@ -68,12 +70,15 @@ internal data class LiveSettings(
                 hdrToneMapping = flag("hdrToneMapping", base.hdrToneMapping),
                 syncProfile = (args["syncProfile"] as? String)?.let(helper::normalizeSyncProfile) ?: base.syncProfile,
                 brightnessFollow = flag("brightnessFollow", base.brightnessFollow),
+                blackSceneMode = if ("blackSceneMode" in args)
+                    helper.normalizeBlackSceneMode(args["blackSceneMode"] as? String) else base.blackSceneMode,
+                localVideo = flag("localVideo", base.localVideo),
                 fixedBrightness = int("fixedBrightness", base.fixedBrightness, 10, 100),
             )
         }
 
         /** Keys that mean nothing to the USB player: it has no screen reader, letterbox or sample grid. */
-        val PLAYER_IGNORED_KEYS = setOf("mode", "hdrCapture", "sampleSize", "ignoreLetterbox")
+        val PLAYER_IGNORED_KEYS = setOf("mode", "hdrCapture", "sampleSize", "ignoreLetterbox", "localVideo")
 
         /** Player reply: screen-only keys are neither applied nor ever "restart required". */
         fun reportForPlayer(args: Map<String, Any?>): Map<String, Any?> {

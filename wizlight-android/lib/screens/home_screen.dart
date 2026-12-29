@@ -57,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _loading = true;
   bool _discovering = false;
   bool _syncRunning = false;
+  bool _localVideo = false;
   bool _playerRunning = false;
   String _syncBackend = 'screen'; // 'screen' | 'usb'
   String? _status;
@@ -178,6 +179,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void _changeSettings(SyncSettings settings, {bool debounceSave = false}) {
     setState(() {
       _settings = settings;
+      if (!settings.brightnessFollow || settings.blackSceneMode == 'hold') {
+        _localVideo = false;
+      }
       _settingsRevision++;
     });
     unawaited(_applyLiveSettings());
@@ -227,7 +231,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _sentSettingsRevision = revision;
         // Read the latest snapshot only when the preceding update is done.
         try {
-          final restart = await _captureService.updateSettings(_settings);
+          final restart = await _captureService.updateSettings(_settings,
+              localVideo: _localVideo);
           if (mounted &&
               sessionId == _runningSessionId &&
               revision == _settingsRevision) {
@@ -402,6 +407,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final sessionId =
           running ? (session['sessionId'] as String? ?? '') : null;
       if (_runningSessionId != sessionId) {
+        _localVideo = false;
         _restartNeeded = false;
         if (sessionId != null) {
           _sentSettingsRevision = _settingsRevisionAtStart ?? 0;
@@ -1370,7 +1376,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               title: Text(widget.isTelevision && _bulbs.length > 1
                   ? 'Rose correction for ${bulb.name}'
                   : 'Rose correction'),
-              subtitle: const Text('Reduce purple in muted pinks on RGBW lights'),
+              subtitle:
+                  const Text('Reduce purple in muted pinks on RGBW lights'),
               controlAffinity: ListTileControlAffinity.leading,
               value: bulb.roseTrim,
               onChanged: (value) => _saveBulbs([
@@ -1385,7 +1392,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               title: Text(widget.isTelevision && _bulbs.length > 1
                   ? 'Gray and white (6500 K) for ${bulb.name}'
                   : 'Gray and white (6500 K)'),
-              subtitle: const Text('Use daylight for gray scenes on compatible lights'),
+              subtitle: const Text(
+                  'Use daylight for gray scenes on compatible lights'),
               controlAffinity: ListTileControlAffinity.leading,
               value: bulb.nativeWhite,
               onChanged: (value) => _saveBulbs([
@@ -1585,6 +1593,52 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               subtitle: const Text(
                   'Turn off to choose a fixed level. Blank captures hold the last color.'),
             ),
+            if (_settings.brightnessFollow) ...[
+              FocusRing(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _settings.blackSceneMode,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Black scenes'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'cinematic', child: Text('Cinematic')),
+                    DropdownMenuItem(value: 'ambient', child: Text('Ambient')),
+                    DropdownMenuItem(
+                        value: 'hold', child: Text('Hold last color')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      _changeSettings(
+                          _settings.copyWith(blackSceneMode: value));
+                    }
+                  },
+                ),
+              ),
+              Text(
+                switch (_settings.blackSceneMode) {
+                  'ambient' => 'Dim the last color to 10%.',
+                  'hold' => 'Keep the last color and brightness.',
+                  _ => 'Fade out and switch off after 0.7 seconds of black.',
+                },
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (screen && _settings.blackSceneMode != 'hold')
+                _ringedSwitch(
+                  value: _localVideo,
+                  title: const Text('Local video this session'),
+                  subtitle: const Text(
+                      'Start sync to treat pure black as video. Leave off for protected apps.'),
+                  onChanged: !_syncRunning
+                      ? null
+                      : (value) {
+                          setState(() {
+                            _localVideo = value;
+                            _settingsRevision++;
+                          });
+                          unawaited(_applyLiveSettings());
+                        },
+                ),
+            ],
             if (!_settings.brightnessFollow)
               _buildSlider(
                 label: 'Fixed brightness (%)',
