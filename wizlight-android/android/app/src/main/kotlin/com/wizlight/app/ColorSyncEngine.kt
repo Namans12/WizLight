@@ -93,6 +93,9 @@ class ColorSyncEngine {
 
     // ── Runtime state ─────────────────────────────────────────────────────────
     private var previousMotionSample: FloatArray? = null
+    private var previousMeanR = 0.0
+    private var previousMeanG = 0.0
+    private var previousMeanB = 0.0
     private var previousSingleColor: RgbColor? = null
     private var prevLumaHist: DoubleArray? = null
     private val motionHistory = ArrayDeque<Double>()  // 5-frame moving average (desktop parity)
@@ -658,6 +661,11 @@ class ColorSyncEngine {
         val extractedTargets = extractTargetColors(grids, size, motionScore)
         val peak = extractedTargets.values.maxOfOrNull { max(it.r, max(it.g, it.b)) } ?: 0
         if (!brightnessFollow && peak < 24) return false
+        if (sceneCut) {
+            // Hue and scene-following brightness must arrive together.
+            dimmingPolicy.reset()
+            regionDimming.reset()
+        }
         regionBrightness.clear()
         if (perRegion) {
             regionBrightness.putAll(regionDimming.update(
@@ -822,13 +830,22 @@ class ColorSyncEngine {
     // ── Motion + scene-cut detection ─────────────────────────────────────────────
     private fun computeMotionScore(pixels: IntArray): Double {
         val current = FloatArray(pixels.size)
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
         for (index in pixels.indices) {
-            current[index] = colorLuma(pixels[index]).toFloat()
+            val pixel = pixels[index]
+            val r = redOf(pixel)
+            val g = greenOf(pixel)
+            val b = blueOf(pixel)
+            sumR += r
+            sumG += g
+            sumB += b
+            current[index] = rgbLuma(r, g, b).toFloat()
         }
 
-        // Luma histogram for cut detection. A cut must move BOTH the histogram
-        // (panning barely does) AND the instantaneous diff (near-solid fades
-        // hop bins but diff stays tiny). Hard cuts move both by 10x.
+        // Keep the luma test for brightness cuts. A large change in mean
+        // RGB also catches equally bright hues without snapping on a pan.
         val hist = DoubleArray(32)
         for (v in current) {
             hist[(v * 31.999f).toInt().coerceIn(0, 31)] += 1.0
@@ -844,6 +861,14 @@ class ColorSyncEngine {
         }
         prevLumaHist = hist
 
+        val meanR = sumR / n
+        val meanG = sumG / n
+        val meanB = sumB / n
+        val colorChange = (abs(meanR - previousMeanR) + abs(meanG - previousMeanG) +
+            abs(meanB - previousMeanB)) / (3.0 * 255.0)
+        previousMeanR = meanR
+        previousMeanG = meanG
+        previousMeanB = meanB
         val previous = previousMotionSample
         previousMotionSample = current
         if (previous == null || previous.size != current.size) {
@@ -858,9 +883,12 @@ class ColorSyncEngine {
         // Scene cut uses the INSTANTANEOUS diff (a cut is a one-frame spike);
         // the returned motion score is a 5-frame moving average so adaptive
         // FPS / smoothing / delta don't oscillate every frame (desktop parity).
-        lastSceneCut = histTv > 0.30 && diff > 0.10
+        // Match the desktop RGB threshold. Mean RGB movement is a lower
+        // bound on mean per-pixel movement, so it also clears the 0.10 gate.
+        val hueCut = colorChange > 0.12
+        lastSceneCut = (histTv > 0.30 && diff > 0.10) || hueCut
         if (lastSceneCut) cutsDetected += 1
-        motionHistory.addLast(diff)
+        motionHistory.addLast(if (hueCut) max(diff, colorChange) else diff)
         while (motionHistory.size > 5) motionHistory.removeFirst()
         return motionHistory.average()
     }

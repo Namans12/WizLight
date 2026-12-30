@@ -42,6 +42,53 @@ class EngineSettingsTest {
     private fun bulb(ip: String, region: String) = ColorSyncEngine.BulbTarget(ip, region)
     private val twoLamps = listOf(bulb("10.0.0.1", "left"), bulb("10.0.0.2", "right"))
 
+    @Test fun roseToBlueCutMatchesFreshBlueOnFirstPacket() {
+        val rose = single(162, 67, 72)
+        val blue = single(17, 48, 228)
+        for (follow in listOf(true, false)) {
+            fun rig() = Rig {
+                bulbTargets = twoLamps
+                brightnessFollow = follow
+                minBrightness = 0
+                fixedBrightness = 40
+            }
+            val expected = rig().also { it.frame(blue, n) }.batches.single()
+            val playing = rig()
+            repeat(8) { playing.frame(rose, n, 33) }
+            assertTrue(playing.frame(blue, n, 33))
+            assertEquals(expected, playing.batches.last())
+        }
+    }
+
+    @Test fun equallyBrightHueCutSkipsIntermediateColorsInBothDirections() {
+        // Same luma (~54/255) with very different RGB and brightness.
+        val red = single(255, 0, 0)
+        val blue = single(17, 48, 228)
+        for ((from, to) in listOf(red to blue, blue to red)) {
+            fun rig() = Rig { bulbTargets = twoLamps; smoothing = 0.6; brightnessFollow = true }
+            val expected = rig().also { it.frame(to, n) }.batches.single()
+            val playing = rig()
+            repeat(8) { playing.frame(from, n, 33) }
+            assertTrue(playing.frame(to, n, 33))
+            assertEquals(expected, playing.batches.last())
+            assertTrue(playing.engine.lastSceneCut)
+        }
+    }
+
+    @Test fun colorCutDetectorIgnoresPansFadesAndFirstFrameAfterHold() {
+        val rig = Rig { bulbTargets = twoLamps }
+        val pixels = solid(255, 0, 0)
+        pixels.fill(argb(17, 48, 228), 0, pixels.size / 2)
+        rig.frame(mapOf("all" to pixels), n)
+        rig.frame(mapOf("all" to pixels.reversedArray()), n)
+        assertFalse(rig.engine.lastSceneCut)
+        rig.engine.suspendOutput()
+        for (step in 0..10) {
+            rig.frame(single(255 - 20 * step, 5 * step, 20 * step), n, 33)
+            assertFalse(rig.engine.lastSceneCut)
+        }
+    }
+
     @Test fun blackModesFadeHoldAndResumeAtBothLamps() {
         for (mode in listOf("cinematic", "ambient", "hold", "fixed")) {
             val rig = Rig {

@@ -1529,6 +1529,7 @@ class OptimizedScreenSync:
         )
         self._output_brightness_by_key: dict[str, int] = {}
         self._smoothed_brightness: dict[str, float] = {}
+        self._frame_brightness_targets: dict[str, float] = {}
         self._last_sent_brightness: dict[str, int] = {}
         self._frame_scene_cut = False
         self._frame_dt: Optional[float] = None
@@ -2095,13 +2096,19 @@ class OptimizedScreenSync:
                 dt = self._frame_dt
                 alpha = 0.35 if dt is None else 1.0 - float(np.exp(-max(0.0, dt) / _BRIGHTNESS_SMOOTH_TAU))
                 smoothed = prev + (raw_brightness - prev) * alpha
+                # A zone-specific hue jump is only known after extraction.
+                self._frame_brightness_targets[key] = raw_brightness
             self._smoothed_brightness[key] = smoothed
-            out_brightness = int(round(smoothed / 5.0) * 5)
+            out_brightness = self._follow_level(smoothed)
         else:
             self._smoothed_brightness.pop(key, None)
-            out_brightness = int(raw_brightness)  # Preserve the exact fixed slider level.
+            out_brightness = max(26, min(255, int(raw_brightness)))  # Exact fixed slider level.
         with self._stats_lock:
-            self._output_brightness_by_key[key] = max(26, min(255, out_brightness))
+            self._output_brightness_by_key[key] = out_brightness
+
+    @staticmethod
+    def _follow_level(value: float) -> int:
+        return max(26, min(255, int(round(value / 5.0) * 5)))
 
     def _publish_output_brightness(self, keys: Sequence[str]) -> None:
         """Drop targets no longer produced and refresh the overall level."""
@@ -2295,6 +2302,7 @@ class OptimizedScreenSync:
                 self._frame_scene_cut = scene_cut
                 self._frame_dt = dt
                 self._frame_unchanged = unchanged
+                self._frame_brightness_targets.clear()
                 target_colors = self._extract_colors(image)
                 with self._stats_lock:
                     self._last_target_colors = dict(target_colors)
@@ -2327,6 +2335,13 @@ class OptimizedScreenSync:
                     if jump:
                         with self._stats_lock:
                             self._jump_snaps += 1
+                            # Send the new hue and its dimming in one packet.
+                            # Leave other zones and fixed brightness alone.
+                            level = self._frame_brightness_targets.get(key)
+                            if level is not None:
+                                self._smoothed_brightness[key] = level
+                                self._output_brightness_by_key[key] = self._follow_level(level)
+                                self._output_brightness = max(self._output_brightness_by_key.values())
                     if self._effective_mode == "single" and key == "all" and not jump and not black_step:
                         # No hold on cuts, in action profile (kills responsiveness),
                         # or on neutral scenes (holding tints B&W content).

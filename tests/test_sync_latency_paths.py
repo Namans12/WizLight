@@ -101,6 +101,35 @@ def _run_two_frames(monkeypatch, frame_diff):
     return updates, engine.debug_snapshot
 
 
+@pytest.mark.parametrize("mode,expected", [("follow", 65), ("constant", 102)])
+def test_dark_hue_jump_sends_its_own_brightness_on_the_first_frame(monkeypatch, mode, expected):
+    engine = _engine(brightness_mode=mode, sync_brightness=102, min_brightness=0)
+    outputs = []
+    engine.on_color_change = lambda colors: outputs.append(
+        (colors["all"], engine.output_brightness_for("all"), engine.output_brightness)
+    )
+    red = np.full((90, 160, 3), [25, 0, 0], dtype=np.uint8)
+    blue = np.full_like(red, [0, 0, 63])
+    frames = iter([red, blue, blue])
+    clock = [1.0]
+
+    def grab():
+        clock[0] += 1 / 30
+        frame = next(frames, None)
+        if frame is None:
+            engine._running = False
+        return frame
+
+    monkeypatch.setattr(engine, "_capture_frame", grab)
+    monkeypatch.setattr(engine, "_wait_for_next_frame", lambda *_: None)
+    monkeypatch.setattr(sync_module.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(sync_module.time, "sleep", lambda _: None)
+    engine._running = True
+    engine._sync_loop_inner()
+    assert engine.debug_snapshot["jump_snaps"] == 1
+    assert outputs[1:] == [((0, 0, 255), expected, expected)]
+
+
 def test_large_colour_jump_is_followed_at_once_without_a_detected_cut(monkeypatch):
     updates, snapshot = _run_two_frames(monkeypatch, frame_diff=0.05)
     assert updates[1]["all"] == (0, 40, 255)
