@@ -324,6 +324,7 @@ _JUMP_MIN_FRAME_DIFF = 0.02
 # pixels moved this much (0..1) is processed at once instead of on schedule.
 _EARLY_WAKE_CHANGE = 0.05
 _EARLY_WAKE_POLL = 0.004
+_BLACK_CAPTURE_WARNING_SECONDS = 3.0
 
 
 def _scene_stats(image: np.ndarray, sample_size: int = 24) -> tuple[float, float, float]:
@@ -942,6 +943,7 @@ class GPUCaptureManager:
         self._lock = threading.Lock()
         self._last_frame: Optional[np.ndarray] = None
         self._pending_frame: Optional[np.ndarray] = None
+        self._pending_wake = False
         self._served_sample: Optional[np.ndarray] = None
         self._consecutive_errors = 0
         self._last_error: Optional[str] = None
@@ -959,8 +961,8 @@ class GPUCaptureManager:
 
         Returns ``None`` when the screen has not changed, otherwise how far
         the new frame's sampled pixels moved (0..1) from the frame last
-        served by ``grab()``. The new frame is kept and served by the next
-        ``grab()``, so polling early never costs a second capture.
+        served by ``grab()``. A cut is served immediately. A small change
+        stays available as a fallback until the next scheduled grab.
         """
         camera = self._camera
         if camera is None:
@@ -996,9 +998,12 @@ class GPUCaptureManager:
             return None
         self._pending_frame = rgb
         served = self._served_sample
-        if served is None or served.shape != sample.shape:
-            return 1.0
-        return float(np.abs(sample - served).mean() / 255.0)
+        change = (1.0 if served is None or served.shape != sample.shape
+                  else float(np.abs(sample - served).mean() / 255.0))
+        # Only a wake-up frame is still fresh by the time grab() runs. A
+        # cursor move just before a cut must not hide it for a full tick.
+        self._pending_wake = change >= _EARLY_WAKE_CHANGE
+        return change
 
     @staticmethod
     def _winrt_frame_unchanged(camera) -> bool:
@@ -1090,8 +1095,8 @@ class GPUCaptureManager:
             return None
 
         pending, self._pending_frame = self._pending_frame, None
-        if pending is not None:
-            # A frame fetched by poll_change() moments ago is the newest one.
+        if pending is not None and self._pending_wake:
+            # A scene cut fetched by poll_change() is ready to analyse.
             return self._serve(pending)
 
         try:
@@ -1125,12 +1130,12 @@ class GPUCaptureManager:
             # dxcam replayed its cached frame: pixels are identical to what
             # was served last. Hand back the same array object so callers
             # can recognise it and skip re-downscaling and re-analysis.
-            return self._last_frame
+            return self._serve(pending) if pending is not None else self._last_frame
         if frame is not None:
             self._cache_frame_unserved = False
             return self._serve(self._to_rgb(frame))
-        # None = screen unchanged since last acquire -> same pixels.
-        return self._last_frame
+        # No newer pixels since the poll. Keep even a small change.
+        return self._serve(pending) if pending is not None else self._last_frame
 
     def stop(self) -> None:
         """Stop GPU capture."""
@@ -1701,7 +1706,14 @@ class OptimizedScreenSync:
                             pixels = comparison[::max(1, comparison.shape[0] // 48),
                                                 ::max(1, comparison.shape[1] // 48)]
                             cpu_bright = float(np.mean(pixels)) > 12 and float(np.mean(np.max(pixels, axis=2) > 24)) > 0.15
-                            if getattr(self._gpu_capture, "backend", "dxgi") != "winrt":
+                            # Starting WinRT can stall capture for seconds.
+                            # When two backends agree on black after valid
+                            # video, leave short fades behind the normal guard.
+                            # Still recover promptly at startup or when MSS
+                            # sees a picture that DXGI missed.
+                            probe_due = (cpu_bright or not self._frames_processed
+                                         or now - self._gpu_black_since >= _BLACK_CAPTURE_WARNING_SECONDS)
+                            if probe_due and getattr(self._gpu_capture, "backend", "dxgi") != "winrt":
                                 alternative = self._try_windows_capture(comparison)
                                 if alternative is not None:
                                     return alternative
@@ -2493,9 +2505,9 @@ class OptimizedScreenSync:
                 with self._stats_lock:
                     self._early_wakes += 1
                 return
-            # A small change keeps the scheduled pace; do not fetch frames
-            # faster than the fastest frame interval while waiting it out.
-            pacer.sleep(min(fastest, max(0.0, deadline - time.perf_counter())))
+            # Check once more halfway through a typical 30-to-15 FPS
+            # adaptive wait. Small changes still don't trigger analysis.
+            pacer.sleep(min(fastest / 2, max(0.0, deadline - time.perf_counter())))
     
     @property
     def is_running(self) -> bool:
@@ -2596,7 +2608,7 @@ class OptimizedScreenSync:
         """
 
         return self._running and self._black_since is not None and (
-            time.perf_counter() - self._black_since > 3.0
+            time.perf_counter() - self._black_since > _BLACK_CAPTURE_WARNING_SECONDS
         )
 
     @property

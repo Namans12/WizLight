@@ -100,9 +100,13 @@ def test_stale_reply_does_not_suppress_the_sender_burst(monkeypatch):
     monitor = object.__new__(udp.BulbLinkMonitor)
     monkeypatch.setattr(udp.time, "perf_counter", lambda: 1.0)
     monitor._last_reply_at = 1.0 - .023  # measured at the delayed blue-to-red cut
-    assert not monitor.is_hot()
+    assert monitor.burst_size() == 2
     monitor._last_reply_at = 1.0 - .005
-    assert monitor.is_hot()
+    assert monitor.burst_size() == 1
+    monitor._last_reply_at = 1.0 - .080
+    assert monitor.burst_size() == udp._BURST_REPEATS
+    monitor._last_reply_at = 0.0
+    assert monitor.burst_size() == udp._BURST_REPEATS
 
 
 def test_link_confirms_update_and_cancels_blind_retries(bulb, monkeypatch):
@@ -429,6 +433,33 @@ def test_silence_is_measured_from_resume_not_from_a_pre_pause_reply(bulb, monkey
         monitor.stop()
     assert stats["silent_for_s"] < 1.0
     assert stats["queries"] - before >= 4  # still 20/s, not dropped to 1/s
+
+
+def test_lost_read_gets_one_early_probe_without_losing_the_original_deadline(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monitor = udp.BulbLinkMonitor("synthetic")
+    clock = [20.0]
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
+
+    class Silent:
+        def settimeout(self, delay):
+            self.delay = delay
+
+        def recv(self, size):
+            clock[0] += self.delay
+            raise TimeoutError
+
+    sock = Silent()
+    monitor._last_reply_at = 19.999
+    pending = {1: clock[0]}
+    assert monitor._await_reply(sock, pending) is None
+    assert pending == {1: 20.0}
+    assert clock[0] == pytest.approx(20.0 + udp._LINK_GAP_WINDOW)
+    pending[2] = clock[0]
+    assert monitor._await_reply(sock, pending) == (None, 20.0)
+    assert clock[0] == pytest.approx(20.0 + udp._LINK_REPLY_TIMEOUT)
+    assert monitor._await_reply(sock, pending) == (None, 20.0 + udp._LINK_GAP_WINDOW)
+    assert not pending
 
 
 def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):

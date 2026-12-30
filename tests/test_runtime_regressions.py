@@ -663,6 +663,28 @@ def test_mss_is_closed_on_its_own_capture_thread():
     assert engine._mss_instance is None
 
 
+def test_brief_black_after_valid_video_does_not_start_a_second_gpu_session(monkeypatch):
+    from unittest.mock import Mock
+
+    engine = OptimizedScreenSync(lambda _: None, OptimizedCaptureConfig(use_gpu=True))
+    black = np.zeros((24, 24, 3), dtype=np.uint8)
+    engine._gpu_capture = Mock(is_active=True, backend="dxgi", last_error=None)
+    engine._gpu_capture.grab.return_value = black
+    engine._frames_processed = 50
+    engine._capture_mss_frame = Mock(return_value=black)
+    engine._try_windows_capture = Mock(return_value=None)
+    now = [10.0]
+    monkeypatch.setattr(sync_module.time, "perf_counter", lambda: now[0])
+    assert engine._capture_frame() is black
+    now[0] += 1.1
+    assert engine._capture_frame() is black
+    engine._capture_mss_frame.assert_called_once()
+    engine._try_windows_capture.assert_not_called()
+    now[0] += 2.1
+    assert engine._capture_frame() is black
+    engine._try_windows_capture.assert_called_once_with(black)
+
+
 @pytest.mark.parametrize("cpu_brightness,expected", [(0, "dxcam"), (180, "mss")])
 def test_black_gpu_falls_back_only_if_cpu_sees_bright_screen(monkeypatch, cpu_brightness, expected):
     engine = OptimizedScreenSync(lambda _: None, OptimizedCaptureConfig(use_gpu=True))

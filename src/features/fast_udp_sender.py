@@ -249,7 +249,7 @@ class BulbUDPSocket:
         self._latest_packet: bytes | None = None
         self._confirmed_packet: bytes | None = None
         # Set by the pool when a BulbLinkMonitor holds this bulb awake.
-        self.link_hot: Optional[Callable[[], bool]] = None
+        self.burst_size: Optional[Callable[[], int]] = None
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"WiZFastUDP-{ip}")
         self._thread.start()
 
@@ -398,11 +398,9 @@ class BulbUDPSocket:
                     packet = self._drain_latest(item)
                     self._attempted += 1
                     changed = packet != self._last_packet_sent
-                    # A burst only insures against loss while the datagram
-                    # waits for the bulb to listen. With the link held awake
-                    # the bulb confirms what it shows, so one copy is enough.
-                    hot = self.link_hot is not None and self.link_hot()
-                    repeats = _BURST_REPEATS if changed and not hot else 1
+                    repeats = 1
+                    if changed:
+                        repeats = self.burst_size() if self.burst_size else _BURST_REPEATS
                 sent_any = False
                 for attempt in range(repeats):
                     with self._state_lock:
@@ -414,6 +412,10 @@ class BulbUDPSocket:
                             attempt and (packet == self._confirmed_packet or not self._queue.empty())
                         ):
                             break
+                        if not attempt:
+                            # Pace changes from the first write. Insurance
+                            # copies must not delay the next scene cut.
+                            self._last_send_at = time.perf_counter()
                         success = self._send_raw(packet)
                         if success:
                             self._datagrams_sent += 1
@@ -429,7 +431,6 @@ class BulbUDPSocket:
                     if sent_any:
                         self._last_packet_sent = packet
                         self._sent += 1
-                    self._last_send_at = time.perf_counter()
                     # Also recover from local socket failures. A successful
                     # local send is not a delivery acknowledgement, while a
                     # failed one should not wait for the 1.5 s scene refresh.
@@ -555,9 +556,12 @@ class BulbLinkMonitor:
                 self._updates += 1
         self._wake_event.set()
 
-    def is_hot(self) -> bool:
-        """True while the bulb answered recently enough to still be listening."""
-        return time.perf_counter() - self._last_reply_at < _LINK_HOT_WINDOW
+    def burst_size(self) -> int:
+        """Use one insurance copy for a late reply, a full burst for a gap."""
+        age = time.perf_counter() - self._last_reply_at
+        if not self._last_reply_at or age >= _LINK_GAP_WINDOW:
+            return _BURST_REPEATS
+        return 1 if age < _LINK_HOT_WINDOW else 2
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -575,10 +579,19 @@ class BulbLinkMonitor:
             raise
         return sock
 
-    def _await_reply(self, sock: socket.socket, pending: dict[int, float]) -> tuple[Optional[dict], float]:
-        """Consume one reply. The oldest outstanding request bounds the wait."""
+    def _await_reply(
+        self, sock: socket.socket, pending: dict[int, float]
+    ) -> Optional[tuple[Optional[dict], float]]:
+        """Return a reply or timeout, or None to start one overlapping read."""
         oldest = next(iter(pending))
-        deadline = pending[oldest] + _LINK_REPLY_TIMEOUT
+        sent = pending[oldest]
+        # A single dropped read should not stall a responsive link for
+        # 300 ms. Keep the original ID valid and its full timeout intact.
+        # Do not probe on startup, after silence, or with two reads pending.
+        probe = (len(pending) == 1 and self._last_reply_at > 0
+                 and sent - self._last_reply_at < _LINK_HOT_WINDOW
+                 and _LINK_GAP_WINDOW < _LINK_REPLY_TIMEOUT)
+        deadline = sent + (_LINK_GAP_WINDOW if probe else _LINK_REPLY_TIMEOUT)
         while not self._stop_event.is_set():
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
@@ -592,6 +605,7 @@ class BulbLinkMonitor:
                 # ICMP port-unreachable from an earlier datagram: the socket
                 # is fine. Treat it as "no reply" but keep the chain moving.
                 self._socket_resets += 1
+                probe = False
                 deadline = min(deadline, time.perf_counter() + _LINK_RESET_PACE)
                 continue
             try:
@@ -608,6 +622,8 @@ class BulbLinkMonitor:
                 self._superseded += 1
             result = reply.get("result")
             return (result if isinstance(result, dict) else {}), pending.pop(sequence)
+        if probe and not self._stop_event.is_set():
+            return None
         return None, pending.pop(oldest)
 
     def _run(self) -> None:
@@ -656,7 +672,11 @@ class BulbLinkMonitor:
                             self._socket_resets += 1
                             overlap_until = 0.0
                             break
-                    result, sent_at = self._await_reply(sock, pending)
+                    response = self._await_reply(sock, pending)
+                    if response is None:
+                        overlap_until = time.perf_counter() + _LINK_OVERLAP_DURATION
+                        continue
+                    result, sent_at = response
                     error_delay = _LINK_ERROR_BACKOFF_MIN
                 except OSError as exc:
                     self._last_error = str(exc)
@@ -865,7 +885,7 @@ class FastBulbSenderPool:
                         resend=sender.resend_if_latest,
                         confirmed=sender.mark_confirmed,
                     )
-                    sender.link_hot = monitor.is_hot
+                    sender.burst_size = monitor.burst_size
                     self._monitors[ip] = monitor
             return sender
 

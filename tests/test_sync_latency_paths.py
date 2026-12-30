@@ -140,6 +140,37 @@ def test_poll_change_reports_new_frames_and_grab_serves_them_without_recapturing
     assert capture._camera.calls == calls  # served the polled frame
 
 
+@pytest.mark.parametrize("backend", ["dxgi", "winrt"])
+@pytest.mark.parametrize("next_frame", ["blue", "static", "blocked", "error"])
+def test_small_poll_does_not_hide_the_next_rose_to_blue_cut(backend, next_frame):
+    rose = np.full((64, 64, 3), [162, 67, 72], dtype=np.uint8)
+    cursor = rose.copy()
+    cursor[:2, :2] = 255
+    blue = np.full_like(rose, [17, 48, 228])
+    blocked = np.zeros_like(rose)
+
+    class Camera:
+        frames = [rose, cursor, {"blue": blue, "blocked": blocked}.get(next_frame)]
+
+        def grab(self, **kwargs):
+            frame = self.frames.pop(0)
+            if frame is None and next_frame == "error":
+                raise OSError("capture lost")
+            return frame
+
+    capture = GPUCaptureManager(backend=backend)
+    capture._camera = Camera()
+    capture.grab()
+    assert capture.poll_change() < sync_module._EARLY_WAKE_CHANGE
+    latest = capture.grab()
+    if next_frame == "error":
+        assert latest is None
+    elif next_frame == "blocked":
+        assert sync_module._blank_projection(latest)
+    else:
+        assert np.array_equal(latest, blue if next_frame == "blue" else cursor)
+
+
 def test_windows_graphics_capture_session_is_created_without_the_yellow_border(monkeypatch):
     seen = {}
 
