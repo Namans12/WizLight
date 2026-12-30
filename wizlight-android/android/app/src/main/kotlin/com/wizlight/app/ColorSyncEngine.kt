@@ -146,6 +146,7 @@ class ColorSyncEngine {
     val lastSentColors = mutableMapOf<String, RgbColor>()
     val lastTargetColors = mutableMapOf<String, RgbColor>()
     private val predictionTargets = mutableMapOf<String, RgbColor>()
+    private val settlingTargets = mutableMapOf<String, RgbColor>()
     private val packetCache = object : LinkedHashMap<String, ByteArray>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean {
             return size > 4096
@@ -271,6 +272,7 @@ class ColorSyncEngine {
         sendIntervalsMs.clear()
         currentOutputColors.clear()
         lastSentColors.clear()
+        settlingTargets.clear()
         lastTargetColors.clear()
         predictionTargets.clear()
         packetCache.clear()
@@ -300,6 +302,7 @@ class ColorSyncEngine {
         for (target in targets) profileProbe?.layoutOf(target.ip)  // start probing early
         effectiveMode = mode
         lastSentColors.clear()
+        settlingTargets.clear()
         lastSentBrightness.clear()
         lastSentTable.clear()
         lastSentDaylight.clear()
@@ -383,6 +386,7 @@ class ColorSyncEngine {
         predictionTargets.clear()
         currentOutputColors.clear()
         lastSentColors.clear()
+        settlingTargets.clear()
         lastSentBrightness.clear()
         lastSentTable.clear()
         lastSentDaylight.clear()
@@ -716,6 +720,11 @@ class ColorSyncEngine {
             currentOutputColors[ip] = smoothed
 
             val lastSent = lastSentColors[ip]
+            // Only finish a transition for which we actually queued an
+            // intermediate shade. Unrelated noise still uses the delta gate.
+            val settling = settlingTargets[ip]
+            if (settling != null && settling != targetColor) settlingTargets.remove(ip)
+            val settled = settling == targetColor && smoothed == targetColor
             val table = tableFor(ip)
             val daylight = whiteTargets[ip]?.let { mac ->
                 profileProbe?.matchesWhiteLamp(ip, mac) == true &&
@@ -728,7 +737,7 @@ class ColorSyncEngine {
                 lastSentBrightness[ip] != ipBrightness ||
                 lastSentTable[ip] != table ||
                 daylight != (ip in lastSentDaylight) ||
-                sceneCut ||
+                sceneCut || settled ||
                 perceptualDelta(smoothed, lastSent) >= sendThreshold.toDouble() ||
                 needsForcedRefresh
             ) {
@@ -742,6 +751,9 @@ class ColorSyncEngine {
         }
         if (pendingPayloads.isNotEmpty() && offerBatch(pendingPayloads)) {
             for ((ip, color) in pendingColors) {
+                val goal = mappedBulbColors.getValue(ip)
+                if (color == goal) settlingTargets.remove(ip)
+                else if (color != lastSentColors[ip]) settlingTargets[ip] = goal
                 lastSentColors[ip] = color
                 lastSentBrightness[ip] = brightnessForIp(ip)
                 lastSentTable[ip] = pendingTables[ip]
@@ -754,6 +766,7 @@ class ColorSyncEngine {
         for (ip in staleIps) {
             currentOutputColors.remove(ip)
             lastSentColors.remove(ip)
+            settlingTargets.remove(ip)
             predictionTargets.remove(ip)
             lastSentBrightness.remove(ip)
             lastSentTable.remove(ip)

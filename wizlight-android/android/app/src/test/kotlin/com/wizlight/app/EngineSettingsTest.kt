@@ -75,6 +75,27 @@ class EngineSettingsTest {
         }
     }
 
+    @Test fun smoothedTransitionQueuesItsLastShadeBeforePeriodicRefresh() {
+        val red = single(65, 0, 0)
+        val pink = single(65, 25, 25)
+        fun rig() = Rig {
+            bulbTargets = twoLamps
+            brightnessFollow = false
+            minColorDelta = 6
+            smoothing = 0.18
+            predictiveSmoothing = false
+        }
+        val expected = rig().also { it.frame(red, n) }.batches.single()
+        val playing = rig()
+        playing.frame(pink, n)
+        repeat(24) { playing.frame(red, n, 33) }
+        assertEquals(expected, playing.batches.last())
+        // The fallback mapper can map the initial patch to the same packet.
+        val transition = playing.batches.drop(1)
+        assertTrue(transition.any { it != expected })
+        assertEquals(1, transition.count { it == expected })
+    }
+
     @Test fun colorCutDetectorIgnoresPansFadesAndFirstFrameAfterHold() {
         val rig = Rig { bulbTargets = twoLamps }
         val pixels = solid(255, 0, 0)

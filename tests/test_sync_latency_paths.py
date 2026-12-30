@@ -101,16 +101,13 @@ def _run_two_frames(monkeypatch, frame_diff):
     return updates, engine.debug_snapshot
 
 
-@pytest.mark.parametrize("mode,expected", [("follow", 65), ("constant", 102)])
-def test_dark_hue_jump_sends_its_own_brightness_on_the_first_frame(monkeypatch, mode, expected):
-    engine = _engine(brightness_mode=mode, sync_brightness=102, min_brightness=0)
+def _play_frames(monkeypatch, frames, mode="follow", **settings):
+    engine = _engine(brightness_mode=mode, sync_brightness=102, min_brightness=0, **settings)
     outputs = []
     engine.on_color_change = lambda colors: outputs.append(
         (colors["all"], engine.output_brightness_for("all"), engine.output_brightness)
     )
-    red = np.full((90, 160, 3), [25, 0, 0], dtype=np.uint8)
-    blue = np.full_like(red, [0, 0, 63])
-    frames = iter([red, blue, blue])
+    frames = iter(frames)
     clock = [1.0]
 
     def grab():
@@ -126,8 +123,33 @@ def test_dark_hue_jump_sends_its_own_brightness_on_the_first_frame(monkeypatch, 
     monkeypatch.setattr(sync_module.time, "sleep", lambda _: None)
     engine._running = True
     engine._sync_loop_inner()
+    return engine, outputs
+
+
+@pytest.mark.parametrize("mode,expected", [("follow", 65), ("constant", 102)])
+def test_dark_hue_jump_sends_its_own_brightness_on_the_first_frame(monkeypatch, mode, expected):
+    red = np.full((90, 160, 3), [25, 0, 0], dtype=np.uint8)
+    blue = np.full_like(red, [0, 0, 63])
+    engine, outputs = _play_frames(monkeypatch, [red, blue, blue], mode)
     assert engine.debug_snapshot["jump_snaps"] == 1
     assert outputs[1:] == [((0, 0, 255), expected, expected)]
+
+
+def test_final_shade_and_floor_are_not_left_waiting_for_refresh(monkeypatch):
+    pink = np.full((90, 160, 3), [65, 25, 25], dtype=np.uint8)
+    red = np.full_like(pink, [65, 0, 0])
+    dim = np.full_like(pink, [25, 0, 0])
+    _, outputs = _play_frames(monkeypatch, [pink] + [red] * 24 + [dim] * 18,
+                              smoothing=0.18, min_color_delta=6, predictive_smoothing=False)
+    assert outputs.count(((255, 0, 0), 65, 65)) == 1
+    assert outputs[-1] == ((255, 0, 0), 26, 26)
+
+
+def test_tiny_color_change_does_not_bypass_delta_filter(monkeypatch):
+    red = np.full((90, 160, 3), [200, 50, 50], dtype=np.uint8)
+    nearby = np.full_like(red, [200, 52, 52])
+    _, outputs = _play_frames(monkeypatch, [red] + [nearby] * 24, "constant", min_color_delta=10)
+    assert len(outputs) == 1
 
 
 def test_large_colour_jump_is_followed_at_once_without_a_detected_cut(monkeypatch):

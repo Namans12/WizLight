@@ -1530,6 +1530,7 @@ class OptimizedScreenSync:
         self._output_brightness_by_key: dict[str, int] = {}
         self._smoothed_brightness: dict[str, float] = {}
         self._frame_brightness_targets: dict[str, float] = {}
+        self._settling_targets: dict[str, tuple[int, int, int]] = {}
         self._last_sent_brightness: dict[str, int] = {}
         self._frame_scene_cut = False
         self._frame_dt: Optional[float] = None
@@ -1584,6 +1585,7 @@ class OptimizedScreenSync:
         with self._stats_lock:
             self._current_colors.clear()
             self._last_sent_colors.clear()
+            self._settling_targets.clear()
             self._frame_times.clear()
             self._capture_times.clear()
             self._processing_times.clear()
@@ -1985,6 +1987,7 @@ class OptimizedScreenSync:
             with self._stats_lock:
                 self._current_colors.clear()
                 self._last_sent_colors.clear()
+                self._settling_targets.clear()
 
         if self._effective_mode == "single":
             color = memo["single"]
@@ -2242,6 +2245,7 @@ class OptimizedScreenSync:
                         with self._stats_lock:
                             self._current_colors.clear()
                             self._last_sent_colors.clear()
+                            self._settling_targets.clear()
                             self._last_target_colors.clear()
                             self._black_since = capture_end
                     held, confirming = True, False
@@ -2267,6 +2271,7 @@ class OptimizedScreenSync:
                         self.config = replace(self.config, **self._pending_tuning)
                         self._pending_tuning = None
                         self._last_sent_colors.clear()
+                        self._settling_targets.clear()
                 # Detect motion / scene cuts and update adaptive FPS
                 now = time.perf_counter()
                 dt = (
@@ -2318,6 +2323,8 @@ class OptimizedScreenSync:
                         had_current = key in self._current_colors
 
                     observed_target = target
+                    if key in self._settling_targets and self._settling_targets[key] != observed_target:
+                        self._settling_targets.pop(key)
                     # A large one-frame jump of the scene's own colour is a
                     # scene change the absolute-difference cut test can miss
                     # (two dark scenes): follow it at once, like a cut.
@@ -2391,7 +2398,10 @@ class OptimizedScreenSync:
                     # unchanged scene so a lost burst or a reconnected bulb
                     # does not remain on the wrong color indefinitely.
                     needs_forced = last_sent_at is not None and now - last_sent_at >= 1.5
-                    if delta >= send_threshold or needs_forced:
+                    # Finish an accepted transition once, even if the last
+                    # step is below the noise gate. A new target cancels it.
+                    settled = key in self._settling_targets and smoothed == observed_target
+                    if delta >= send_threshold or needs_forced or settled:
                         changed_colors[key] = smoothed
                 
                 # Clean up stale keys — but NOT when target_colors is empty on
@@ -2409,11 +2419,11 @@ class OptimizedScreenSync:
                             self._last_sent_colors.pop(key, None)
                             self._last_color_send_at.pop(key, None)
                             self._prev_observed_targets.pop(key, None)
+                            self._settling_targets.pop(key, None)
                             self._last_sent_brightness.pop(key, None)
 
-                # Brightness rides the dimming field: when it moves >=5 while
-                # the color holds steady (e.g. a slow fade in follow mode), the
-                # colors must be resent anyway or the bulb never dims.
+                # Follow levels are already quantized in steps of five,
+                # except for the clamped 26 <-> 30 step at the bulb floor.
                 with self._stats_lock:
                     # Each target carries its own dimming; resend any whose
                     # level moved even if another zone's hue also changed.
@@ -2425,7 +2435,7 @@ class OptimizedScreenSync:
                         last_level = self._last_sent_brightness.get(key)
                         if (
                             last_level is not None
-                            and abs(level - last_level) >= (1 if self._black_start else 5)
+                            and level != last_level
                             and key in self._current_colors
                         ):
                             changed_colors[key] = self._current_colors[key]
@@ -2437,6 +2447,12 @@ class OptimizedScreenSync:
                     with self._stats_lock:
                         # Only advance the send gate once the callback accepts
                         # the update; a synchronous failure must be retried.
+                        for key, color in changed_colors.items():
+                            goal = target_colors[key]
+                            if color == goal or self._black_start:
+                                self._settling_targets.pop(key, None)
+                            elif color != self._last_sent_colors.get(key):
+                                self._settling_targets[key] = goal
                         self._last_sent_colors.update(changed_colors)
                         self._last_color_send_at.update(dict.fromkeys(changed_colors, now))
                         if self._last_send_time is not None:
