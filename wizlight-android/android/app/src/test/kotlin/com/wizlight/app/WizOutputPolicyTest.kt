@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WizOutputPolicyTest {
+    @Test fun shadowCutsSkipTheRampButGradualFadesStillSmooth() {
+        val dimmer = DimmingPolicy()
+        fun follow(value: Int) = dimmer.value(value / 255.0, 0, value, true)
+        assertEquals(26, follow(25))
+        assertEquals(65, follow(65))
+        assertEquals(26, follow(25))
+        for (v in 30..60 step 5) follow(v)
+        assertTrue(follow(65) in 36..64)
+        assertEquals(102, dimmer.value(0.1, 0, 25, false, 40))
+        assertEquals(65, follow(65))
+    }
+
     @Test fun followsSceneAndKeepsHueSeparateFromBrightness() {
         assertArrayEquals(intArrayOf(255, 128, 0), WizOutputPolicy.normalize(intArrayOf(100, 50, 0)))
         assertEquals(255, DimmingPolicy().value(1.0, 20, 255, true))

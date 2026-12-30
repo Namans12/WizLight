@@ -6,10 +6,15 @@ import kotlin.math.roundToInt
 /** Pure output math, independently testable without Android devices or sockets. */
 class DimmingPolicy {
     private var previous: Double? = null
-    fun reset() { previous = null }
+    private var lastTarget: Int? = null
+    fun reset() {
+        previous = null
+        lastTarget = null
+    }
+    private fun levelFor(value: Double) = (Math.rint(value / 5.0).toInt() * 5).coerceIn(26, 255)
     fun value(avgValue: Double, floor: Int, peak: Int, follow: Boolean, fixedBrightness: Int = 100, neutral: Double = 0.0): Int {
         if (!follow) {
-            previous = null
+            reset()
             return (fixedBrightness.coerceIn(10, 100) * 255.0 / 100).roundToInt()
         }
         val level = floor.coerceIn(0, 60)
@@ -29,9 +34,15 @@ class DimmingPolicy {
         }
         var raw = 255.0 * (floorFraction + (1.0 - floorFraction) * factor)
         if (peak < 48) raw *= peak.coerceAtLeast(0) / 48.0
-        val smoothed = previous?.let { it + (raw - it) * 0.35 } ?: raw
+        // Match the desktop shadow cut using consecutive targets, so a
+        // series of small fade steps never trips the cut detector.
+        val target = levelFor(raw)
+        val prior = lastTarget ?: target
+        lastTarget = target
+        val shadowCut = minOf(target, prior) <= 35 && kotlin.math.abs(target - prior) >= 30
+        val smoothed = if (shadowCut) raw else previous?.let { it + (raw - it) * 0.35 } ?: raw
         previous = smoothed
-        return (Math.rint(smoothed / 5.0).toInt() * 5).coerceIn(26, 255)
+        return levelFor(smoothed)
     }
 }
 

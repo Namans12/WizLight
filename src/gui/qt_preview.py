@@ -23,7 +23,7 @@ from src.core.config import Config, SCREEN_SYNC_REGIONS
 from src.features.bulb_recovery import fetch_fresh_identity, refresh_verified_targets
 from src.features.fast_udp_sender import FastBulbSenderPool
 from src.features.screen_sync import build_bulb_color_map, effective_screen_sync_mode, list_monitors, resolve_active_regions
-from src.features.screen_sync_v2 import OptimizedScreenSync, build_optimized_capture_config
+from src.features.screen_sync_v2 import OptimizedScreenSync, build_optimized_capture_config, warm_gpu_backend
 from src.features.sync_transport import ScreenSyncTransport, brightness_for_bulbs, prepare_screen_sync_mapping
 
 STYLE = """
@@ -235,6 +235,7 @@ class Preview(QMainWindow, DesktopActions):
         self.render_bulbs()
         self.status.setText(config._load_warning or "Ready")
         if config.bulbs and not offline:
+            warm_gpu_backend(config.screen_sync)
             self.verify_saved()
 
     def show_page(self, key):

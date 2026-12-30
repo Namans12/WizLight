@@ -12,28 +12,8 @@ from dataclasses import astuple, dataclass, replace
 from functools import lru_cache
 from typing import Callable, Optional, Sequence
 
-import numpy as np
-
-# Try GPU capture first, fallback to mss. dxcam costs ~0.4 s to import, so only
-# check that it is installed here; _load_dxcam() imports it when a capture
-# backend is actually created.
-dxcam = None
-HAS_DXCAM = importlib.util.find_spec("dxcam") is not None
-
-
-def _load_dxcam():
-    """Import dxcam on first use; return the module, or None if unavailable."""
-    global dxcam, HAS_DXCAM
-    if dxcam is None:
-        try:
-            import dxcam as module
-        except ImportError:
-            HAS_DXCAM = False
-            return None
-        dxcam = module
-    return dxcam
-
 import mss
+import numpy as np
 
 from .screen_sync import (
     CaptureConfig,
@@ -54,6 +34,43 @@ from ..core.color_science import (
     srgb_encode,
 )
 from ..core.frame_pacer import FramePacer
+
+
+# DXCam enumerates graphics adapters on import. Keep module import cheap and
+# allow the desktop UI to warm it up without starting a capture session.
+dxcam = None
+HAS_DXCAM = importlib.util.find_spec("dxcam") is not None
+
+
+def _load_dxcam():
+    """Import dxcam on first use; return the module, or None if unavailable."""
+    global dxcam, HAS_DXCAM
+    if dxcam is None:
+        try:
+            import dxcam as module
+        except ImportError:
+            HAS_DXCAM = False
+            return None
+        dxcam = module
+    return dxcam
+
+
+def warm_gpu_backend(settings) -> Optional[threading.Thread]:
+    """Overlap Windows adapter discovery with setup. Never open a camera here."""
+    if (os.name != "nt" or not HAS_DXCAM or dxcam is not None
+            or not settings.use_gpu or settings.monitor <= 0):
+        return None
+
+    def load():
+        try:
+            _load_dxcam()
+        except Exception:
+            # Normal startup still tries DXCam and handles the MSS fallback.
+            logging.getLogger(__name__).debug("GPU warmup unavailable", exc_info=True)
+
+    worker = threading.Thread(target=load, name="WiZ-GPU-warmup", daemon=True)
+    worker.start()
+    return worker
 
 
 def _linear_mean_srgb8(
@@ -1519,6 +1536,7 @@ class OptimizedScreenSync:
         self._crop_state: Optional[tuple] = None
         self._prev_loop_image: Optional[np.ndarray] = None
         self._frame_unchanged = False
+        self._idle_frame = False
         self._black_since: Optional[float] = None
         self._black_start: dict[str, tuple[tuple[int, int, int] | None, int]] = {}
         # Only explicit opt-in during a running session can classify a
@@ -1529,6 +1547,7 @@ class OptimizedScreenSync:
         )
         self._output_brightness_by_key: dict[str, int] = {}
         self._smoothed_brightness: dict[str, float] = {}
+        self._previous_follow_level: dict[str, int] = {}
         self._frame_brightness_targets: dict[str, float] = {}
         self._settling_targets: dict[str, tuple[int, int, int]] = {}
         self._last_sent_brightness: dict[str, int] = {}
@@ -1615,6 +1634,7 @@ class OptimizedScreenSync:
             )
             self._output_brightness_by_key = {}
             self._smoothed_brightness = {}
+            self._previous_follow_level.clear()
             self._last_sent_brightness = {}
             self._frame_scene_cut = False
             self._frame_dt = None
@@ -1983,6 +2003,7 @@ class OptimizedScreenSync:
             # hue as the last frame before the fade.
             self._black_start.clear()
             self._smoothed_brightness.clear()
+            self._previous_follow_level.clear()
             self._color_predictor.clear()
             with self._stats_lock:
                 self._current_colors.clear()
@@ -2093,7 +2114,15 @@ class OptimizedScreenSync:
             if peak < 48:
                 raw_brightness *= max(0.0, peak) / 48.0
             prev = self._smoothed_brightness.get(key)
-            if prev is None or self._frame_scene_cut or abs(raw_brightness - prev) >= _BRIGHTNESS_SNAP_STEP:
+            # Near the 10% bulb floor a 12 percentage-point cut can more
+            # than double brightness. Compare consecutive requested levels
+            # so a gradual fade cannot accumulate into a cut.
+            level = self._follow_level(raw_brightness)
+            prior = self._previous_follow_level.get(key, level)
+            self._previous_follow_level[key] = level
+            shadow_cut = min(level, prior) <= 35 and abs(level - prior) >= 30
+            if (prev is None or self._frame_scene_cut or shadow_cut
+                    or abs(raw_brightness - prev) >= _BRIGHTNESS_SNAP_STEP):
                 smoothed = raw_brightness
             else:
                 dt = self._frame_dt
@@ -2105,6 +2134,7 @@ class OptimizedScreenSync:
             out_brightness = self._follow_level(smoothed)
         else:
             self._smoothed_brightness.pop(key, None)
+            self._previous_follow_level.pop(key, None)
             out_brightness = max(26, min(255, int(raw_brightness)))  # Exact fixed slider level.
         with self._stats_lock:
             self._output_brightness_by_key[key] = out_brightness
@@ -2120,6 +2150,7 @@ class OptimizedScreenSync:
             for stale in set(self._output_brightness_by_key) - set(keys):
                 self._output_brightness_by_key.pop(stale, None)
                 self._smoothed_brightness.pop(stale, None)
+                self._previous_follow_level.pop(stale, None)
             if self._output_brightness_by_key:
                 self._output_brightness = max(self._output_brightness_by_key.values())
 
@@ -2216,6 +2247,7 @@ class OptimizedScreenSync:
         confirming = False
         while self._running:
             frame_start = time.perf_counter()
+            self._idle_frame = False
             image = None
             capture_end = None
             
@@ -2241,6 +2273,7 @@ class OptimizedScreenSync:
                         self._crop_state = None
                         self._prev_observed_targets.clear()
                         self._smoothed_brightness.clear()
+                        self._previous_follow_level.clear()
                         self._black_start.clear()
                         with self._stats_lock:
                             self._current_colors.clear()
@@ -2441,6 +2474,7 @@ class OptimizedScreenSync:
                             changed_colors[key] = self._current_colors[key]
 
                 # Send changes
+                self._idle_frame = unchanged and not changed_colors and not self._black_start
                 if changed_colors:
                     self.on_color_change(changed_colors)
                     now = time.perf_counter()
@@ -2501,9 +2535,9 @@ class OptimizedScreenSync:
 
         Adaptive FPS slows the loop on a static screen, which used to delay
         the first frame of a scene change by up to a whole slow interval.
-        Past the fastest allowed frame interval the wait now watches the GPU
-        capture for a new frame and returns as soon as one differs clearly
-        from the frame last processed. Small changes keep the slower pace.
+        After an idle replay the previous real frame has already served
+        its interval. Spread polls across the wait instead of ignoring the
+        first half. Moving pictures and fixed FPS keep the usual cap.
         """
 
         pacer = self._frame_pacer
@@ -2514,8 +2548,13 @@ class OptimizedScreenSync:
         if gpu is None or not gpu.is_active or remaining - head < _EARLY_WAKE_POLL:
             pacer.sleep(remaining)
             return
+        poll_interval = _EARLY_WAKE_POLL
+        if self._idle_frame and self.config.adaptive_fps:
+            # Keep approximately the same number of idle GPU checks.
+            poll_interval = min(0.012, _EARLY_WAKE_POLL * remaining / (remaining - head))
+            head = min(head, poll_interval)
+        deadline = time.perf_counter() + remaining
         pacer.sleep(head)
-        deadline = time.perf_counter() + (remaining - head)
         while self._running:
             left = deadline - time.perf_counter()
             if left <= 0:
@@ -2527,7 +2566,7 @@ class OptimizedScreenSync:
                 # capture exception can also return immediately. Avoid a
                 # busy loop then; do not add delay after a blocking poll.
                 poll_elapsed = time.perf_counter() - poll_started
-                idle = min(_EARLY_WAKE_POLL - poll_elapsed,
+                idle = min(poll_interval - poll_elapsed,
                            deadline - time.perf_counter())
                 if idle > 0:
                     pacer.sleep(idle)

@@ -20,6 +20,31 @@ def test_fixed_capture_honors_60_fps_without_changing_legacy_capture_limit():
     assert sync_module.CaptureConfig(fps=60).fps == 30
 
 
+def test_gpu_warmup_only_loads_backend_on_a_worker(monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    calls = []
+    monkeypatch.setattr(sync_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(sync_module, "HAS_DXCAM", True)
+    monkeypatch.setattr(sync_module, "dxcam", None)
+    monkeypatch.setattr(sync_module, "_load_dxcam", lambda: calls.append(threading.current_thread()))
+    for enabled, monitor in [(False, 2), (True, 0)]:
+        assert sync_module.warm_gpu_backend(SimpleNamespace(use_gpu=enabled, monitor=monitor)) is None
+    worker = sync_module.warm_gpu_backend(SimpleNamespace(use_gpu=True, monitor=2))
+    worker.join(timeout=1)
+    assert calls == [worker]
+    assert worker is not threading.current_thread()
+
+
+def test_shadow_cut_does_not_accumulate_on_a_gradual_fade():
+    engine = _engine(brightness_mode="follow")
+    engine._frame_dt = 1 / 30
+    for raw in range(25, 70, 5):
+        engine._finalize_output_brightness(raw, True, 255)
+    assert 35 < engine.output_brightness_for("all") < 65
+
+
 def test_follow_brightness_snaps_on_a_scene_cut_and_smooths_otherwise():
     engine = _engine(brightness_mode="follow")
     engine._frame_dt = 1 / 30
@@ -143,6 +168,15 @@ def test_final_shade_and_floor_are_not_left_waiting_for_refresh(monkeypatch):
                               smoothing=0.18, min_color_delta=6, predictive_smoothing=False)
     assert outputs.count(((255, 0, 0), 65, 65)) == 1
     assert outputs[-1] == ((255, 0, 0), 26, 26)
+
+
+@pytest.mark.parametrize("mode", ["follow", "constant"])
+def test_dark_same_hue_cut_arrives_without_intermediate_dimming(monkeypatch, mode):
+    dim = np.full((90, 160, 3), [25, 0, 0], dtype=np.uint8)
+    shade = np.full_like(dim, [65, 0, 0])
+    _, outputs = _play_frames(monkeypatch, [dim] + [shade] * 8 + [dim] * 8, mode)
+    expected = [26, 65, 26] if mode == "follow" else [102]
+    assert outputs == [((255, 0, 0), level, level) for level in expected]
 
 
 def test_tiny_color_change_does_not_bypass_delta_filter(monkeypatch):
@@ -357,6 +391,25 @@ def test_wait_survives_a_raising_poll_and_sleeps_the_remaining_time():
     # The fake pacer takes no wall time, so the fallback sleeps the whole
     # remainder; a real one has already consumed the head by then.
     assert engine._frame_pacer.slept > 0.2
+
+
+@pytest.mark.parametrize("idle,adaptive", [(False, True), (True, True), (True, False)])
+def test_idle_gpu_replay_does_not_delay_first_cut_or_override_fixed_fps(monkeypatch, idle, adaptive):
+    from types import SimpleNamespace
+
+    engine = _engine(fps=30, max_fps=30)
+    engine.config.adaptive_fps = adaptive
+    engine._idle_frame = idle
+    engine._running = True
+    clock = [1.0]
+    monkeypatch.setattr(sync_module.time, "perf_counter", lambda: clock[0])
+    engine._frame_pacer = SimpleNamespace(sleep=lambda dt: clock.__setitem__(0, clock[0] + dt))
+    engine._gpu_capture = SimpleNamespace(is_active=True, poll_change=lambda: 0.5)
+    engine._wait_for_next_frame(0.0, 1 / 15 if adaptive else 1 / 30)
+    if idle and adaptive:
+        assert 0.004 <= clock[0] - 1.0 <= 0.012
+    else:
+        assert clock[0] - 1.0 == pytest.approx(1 / 30)
 
 
 def test_wait_returns_early_when_the_polled_frame_changed():

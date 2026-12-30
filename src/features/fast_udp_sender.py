@@ -337,6 +337,7 @@ class BulbUDPSocket:
         retry_packet: bytes | None = None
         retry_deadlines: list[float] = []
         retry_group_counted = False
+        last_blind_retry = None
         # The waitable timer belongs to this worker thread; closed in finally.
         pacer = FramePacer()
         try:
@@ -360,6 +361,7 @@ class BulbUDPSocket:
                             continue
                         success = self._send_raw(retry_packet)
                         if success:
+                            last_blind_retry = time.perf_counter()
                             self._datagrams_sent += 1
                             self._last_error = None
                             if not retry_group_counted:
@@ -377,15 +379,23 @@ class BulbUDPSocket:
                     # retries stay scheduled as the fallback.
                     with self._state_lock:
                         if self._running and item[1] == self._latest_packet and self._queue.empty():
+                            # A scheduled copy and a radio wake can coincide.
+                            # Merge only adjacent retries of the same update.
+                            now = time.perf_counter()
+                            if last_blind_retry is not None and now - last_blind_retry < _BURST_GAP:
+                                continue
                             if self._send_raw(item[1]):
                                 self._datagrams_sent += 1
                                 self._last_error = None
+                                if retry_deadlines and retry_deadlines[0] <= now + _LINK_HOT_WINDOW:
+                                    retry_deadlines.pop(0)
                             else:
                                 self._send_errors += 1
                     continue
                 if not isinstance(item, bytes):
                     continue
                 retry_packet = None
+                last_blind_retry = None
                 retry_deadlines.clear()
                 retry_group_counted = False
                 wait_time = self._min_interval - (time.perf_counter() - self._last_send_at)
@@ -556,6 +566,30 @@ class BulbLinkMonitor:
                 self._updates += 1
         self._wake_event.set()
 
+    def invalidate(self) -> None:
+        """A capture hold cancels confirmation and recovery for the old scene."""
+        with self._lock:
+            self._expected = None
+
+    def _wake_retry_locked(self, now: float, sent_at: float) -> Optional[bytes]:
+        """Use the first radio wake window after a gap, once per update.
+
+        A read started before the change cannot confirm it. Its arrival
+        still tells us the radio is awake. Spend one existing insurance
+        retry now, without waiting for another round trip or interpreting
+        stale color channels. The sender checks freshness again on write.
+        """
+        expected = self._expected
+        if (self._resend is None or expected is None or expected.confirmed
+                or expected.resends or sent_at >= expected.created_at
+                or not self._last_reply_at or now - self._last_reply_at < _LINK_GAP_WINDOW
+                or now - expected.last_attempt_at < _CONFIRM_RESEND_AFTER):
+            return None
+        expected.last_attempt_at = now
+        expected.resends += 1
+        self._resends += 1
+        return expected.packet
+
     def burst_size(self) -> int:
         """Use one insurance copy for a late reply, a full burst for a gap."""
         age = time.perf_counter() - self._last_reply_at
@@ -715,6 +749,11 @@ class BulbLinkMonitor:
                     else:
                         self._outage_resends = 0
                         self._replies += 1
+                        if isinstance(result.get("state"), bool):
+                            retry = self._wake_retry_locked(now, sent_at)
+                            if retry is not None:
+                                resend_action = self._resend
+                                resend_packet = retry
                         if now - (self._last_reply_at or sent_at) >= _LINK_GAP_WINDOW:
                             overlap_until = now + _LINK_OVERLAP_DURATION
                         if self._last_reply_at:
@@ -891,6 +930,8 @@ class FastBulbSenderPool:
 
     def invalidate(self) -> None:
         with self._lock:
+            for monitor in self._monitors.values():
+                monitor.invalidate()
             for sender in self._senders.values():
                 sender.invalidate()
 

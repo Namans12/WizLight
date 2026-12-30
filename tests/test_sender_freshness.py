@@ -77,6 +77,48 @@ def test_rose_burst_does_not_extend_the_rate_limit_for_blue(monkeypatch):
     assert packets[-1][1] == pytest.approx(1.040)
 
 
+@pytest.mark.parametrize("wake_first", [True, False])
+def test_coincident_wake_and_blind_retry_send_one_copy(monkeypatch, wake_first):
+    from unittest.mock import Mock
+
+    clock = [1.0]
+    writes = []
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monkeypatch.setattr(udp.BulbUDPSocket, "_connect", lambda self: Mock())
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
+    monkeypatch.setattr(udp, "_SETTLED_RETRY_DELAYS", (.060, .150))
+    sender = udp.BulbUDPSocket("synthetic")
+    sender.burst_size = lambda: 1
+    def record(packet):
+        writes.append(clock[0])
+        return True
+
+    sender._send_raw = record
+
+    class Feed(queue.SimpleQueue):
+        wake_sent = False
+
+        def get(self, timeout):
+            if not writes:
+                return self.get_nowait()
+            if clock[0] == 1.0 and not wake_first:
+                clock[0] = 1.060
+                raise queue.Empty
+            if not self.wake_sent:
+                self.wake_sent = True
+                clock[0] = 1.059 if wake_first else 1.061
+                sender.resend_if_latest(b"red")
+                return self.get_nowait()
+            # Keep the later fallback in case this copy is also lost.
+            assert clock[0] + timeout == pytest.approx(1.150)
+            return sender._SENTINEL
+
+    sender._queue = Feed()
+    sender.send(b"red")
+    sender._run()
+    assert len(writes) == 2
+
+
 def test_confirmation_cancels_the_remaining_burst(monkeypatch):
     packets = []
     first = threading.Event()

@@ -30,7 +30,7 @@ from ..features.screen_sync import (
     list_monitors,
     resolve_active_regions,
 )
-from ..features.screen_sync_v2 import OptimizedScreenSync, build_optimized_capture_config
+from ..features.screen_sync_v2 import OptimizedScreenSync, build_optimized_capture_config, warm_gpu_backend
 from ..features.fast_udp_sender import FastBulbSenderPool
 from ..features.sync_transport import ScreenSyncTransport, brightness_for_bulbs, prepare_screen_sync_mapping
 
@@ -138,6 +138,8 @@ class WizLightModernGUI(AnimationMixin):
         self._build_ui()
         self._update_bulb_status()
         self._setup_system_tray()
+        if self.config.bulbs:
+            warm_gpu_backend(self.config.screen_sync)
         if self.config._load_warning:
             self._set_status(self.config._load_warning)
 

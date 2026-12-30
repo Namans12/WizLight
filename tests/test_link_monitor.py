@@ -484,6 +484,61 @@ def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):
     assert monitor._await_reply(Replies(), pending)[0] == {"seq": 2}
 
 
+def test_gap_recovery_spends_one_retry_only_for_an_outstanding_update(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monitor = udp.BulbLinkMonitor("synthetic", resend=lambda packet: True)
+    monitor.expect(b"blue", udp.expected_pilot_state((0, 0, 255, 0), 255))
+    start = monitor._expected.created_at
+    monitor._last_reply_at = start - .045
+    with monitor._lock:
+        assert monitor._wake_retry_locked(start + .01, start - .04) is None
+        assert monitor._wake_retry_locked(start + .16, start + .03) is None
+        assert monitor._wake_retry_locked(start + .16, start - .04) == b"blue"
+        assert monitor._wake_retry_locked(start + .36, start - .04) is None
+    assert monitor.stats["resends"] == 1
+    assert not monitor.stats["state_confirmed"]
+    monitor.invalidate()
+    assert monitor._expected is None
+    with monitor._lock:
+        assert monitor._wake_retry_locked(start + .56, start - .04) is None
+
+
+@pytest.mark.parametrize("hold", [False, True])
+def test_waking_link_retries_before_next_query_unless_capture_held(monkeypatch, hold):
+    """Replay a 210 ms reply gap with a new color queued 45 ms into it."""
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    clock = [1.0]
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
+    writes = []
+    monitor = udp.BulbLinkMonitor("synthetic", resend=writes.append)
+    monkeypatch.setattr(monitor, "_connect", Mock())
+    monitor._last_reply_at = clock[0]
+
+    def reply(sock, pending):
+        sent = pending.pop(next(iter(pending)))
+        clock[0] += .045
+        monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
+        if hold:
+            monitor.invalidate()
+        clock[0] += .165
+        return {"state": True, "b": 255}, sent
+
+    check = monitor._check
+
+    def check_once(*args):
+        check(*args)
+        # Stop after processing this read, before issuing another getPilot.
+        monitor._stop_event.set()
+
+    monkeypatch.setattr(monitor, "_await_reply", reply)
+    monkeypatch.setattr(monitor, "_check", check_once)
+    monitor._run()
+    assert writes == ([] if hold else [b"red"])
+    assert not monitor.stats["state_confirmed"]
+
+
 def test_delayed_snapshot_does_not_confirm_or_retry_new_update(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
     retries = []
