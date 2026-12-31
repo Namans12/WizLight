@@ -1,0 +1,9 @@
+test,datagrams,send_errors,dropped,status_timeouts,correction_retries,stale_events,max_reply_gap_ms
+Follow,102,0,0,2,1,0,335
+Fixed,7,0,0,0,0,0,197
+Cinematic,12,0,0,0,0,0,203
+Ambient,9,0,0,2,0,0,399
+Hold,6,0,0,0,0,0,238
+Guard,5,0,0,0,0,0,299
+CPU,11,0,0,0,0,0,256
+Stability,709,0,0,76,0,0,3598
