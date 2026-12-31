@@ -122,6 +122,14 @@ class EngineSettingsTest {
         }
     }
 
+    @Test fun darkGrayFadeKeepsSmoothing() {
+        val rig = Rig { bulbTargets = twoLamps }
+        for (v in listOf(12, 20, 28, 36, 44, 36, 28, 20, 12)) {
+            rig.frame(single(v, v, v), n, 33)
+            assertFalse(rig.engine.lastSceneCut)
+        }
+    }
+
     @Test fun cutBetweenDarkShotsIsDetectedButADarkFadeIsNot() {
         val rig = Rig { bulbTargets = twoLamps }
         rig.frame(single(30, 14, 8), n, 33)

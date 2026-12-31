@@ -1317,6 +1317,18 @@ class MotionDetector:
     _CUT_FULL_LEVEL = 0.25
     _CUT_MIN_SCALE = 0.2
 
+    @staticmethod
+    def _is_dark_fade(previous: np.ndarray, current: np.ndarray) -> bool:
+        """A modest gain change preserves both spatial detail and hue."""
+        a, b = previous.astype(np.float32), current.astype(np.float32)
+        low, high = float(a.mean()), float(b.mean())
+        if low > high:
+            a, b, low, high = b, a, high, low
+        if high == 0 or low < high * 0.5 or high - low > 18:
+            return False
+        # Compare in the darker frame's range, allowing for 8-bit rounding.
+        return float(np.abs(a - b * (low / high)).mean()) <= 1.5
+
     def __init__(self, threshold: float = 0.015):
         self._threshold = threshold
         self._last_frame: Optional[np.ndarray] = None
@@ -1419,6 +1431,7 @@ class MotionDetector:
                 mean_rgb = _sample_even_rgb(small, 32).mean(axis=(0, 1))
                 previous_rgb = _sample_even_rgb(self._last_frame, 32).mean(axis=(0, 1))
                 color_change = float(np.abs(mean_rgb - previous_rgb).mean() / 255.0)
+        prior_sample = self._last_scene_sample
         self._last_frame = small
         self._last_scene_sample = scene_sample
         self._motion_history.append(diff)
@@ -1428,6 +1441,9 @@ class MotionDetector:
             diff > diff_threshold
             and (hist_tv > self._CUT_HIST_THRESHOLD or color_change > color_threshold)
         )
+        if (self.last_scene_cut and scale < 1.0 and prior_sample is not None
+                and self._is_dark_fade(prior_sample, scene_sample)):
+            self.last_scene_cut = False
 
         return float(np.mean(self._motion_history))
 

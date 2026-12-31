@@ -1432,6 +1432,9 @@ class WizLightModernGUI(AnimationMixin):
         stats = getattr(getattr(transport, "fast_sender", None), "link_stats", None) or []
         parts = []
         for link in stats:
+            if link.get("paused"):
+                parts.append(f"{link['ip']}: monitoring paused")
+                continue
             if not link.get("reachable"):
                 gap = link.get("current_reply_gap_ms")
                 elapsed = f" for {gap / 1000:.1f}s" if gap is not None else ""

@@ -571,6 +571,13 @@ def test_faint_tint_cannot_swing_scene_brightness(monkeypatch):
     assert max(b - a for a, b in zip(levels, levels[1:])) <= 20
 
 
+def test_dark_gray_fade_does_not_trigger_cut_on_each_step():
+    detector = sync_module.MotionDetector()
+    for value in (12, 20, 28, 36, 44, 36, 28, 20, 12):
+        detector.update(np.full((90, 160, 3), value, dtype=np.uint8))
+        assert not detector.last_scene_cut
+
+
 def test_dark_cut_is_detected_but_a_dark_fade_or_pan_is_not():
     rng = np.random.default_rng(4)
     shot = rng.integers(0, 40, (90, 160, 3)).astype(np.uint8)

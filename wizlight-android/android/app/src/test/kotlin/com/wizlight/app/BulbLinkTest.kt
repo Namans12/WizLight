@@ -13,6 +13,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BulbLinkTest {
+    private fun LinkConfirmation.onReply(text: String, sentAt: Double, now: Double) =
+        onReply(requireNotNull(PilotReply.parse(text)), sentAt, now)
+
+    private fun PilotReply.matches(text: String, packet: String): Boolean? {
+        val reply = parse(text) ?: return null
+        return matches(reply, requireNotNull(parse(packet)).getAsJsonObject("params"))
+    }
+
     private val red = WizOutputPolicy.packet(intArrayOf(255, 0, 0, 0, 0), 128).toByteArray()
     private val blue = WizOutputPolicy.packet(intArrayOf(0, 0, 255, 0, 0), 128).toByteArray()
     private val showsRed = reply(""""state":true,"r":255,"g":0,"b":0,"c":0,"w":0,"dimming":50""")
@@ -60,6 +68,36 @@ class BulbLinkTest {
         assertFalse("old news", link.shows(blue, 1600.0))
     }
 
+    @Test fun slowRepliesDoNotExtendTheWakeGraceForever() {
+        val link = LinkConfirmation()
+        link.onReply(showsRed, 994.0, 1000.0)
+        link.expect(blue, 1001.0)
+        for (i in 1..10) {
+            val now = 1000.0 + i * 60
+            link.onReply(showsRed, now - 10, now)
+            assertEquals(minOf(i - 1, LinkConfirmation.MAX_RESENDS), link.resendCount)
+        }
+    }
+
+    @Test fun errorsDoNotRenewAConfirmedColor() {
+        val link = LinkConfirmation()
+        link.expect(red, 1000.0)
+        link.onReply(showsRed, 1001.0, 1010.0)
+        link.onReply("""{"id":1,"error":{"code":-1}}""", 1990.0, 2000.0)
+        assertFalse(link.shows(red, 2001.0))
+        link.onReply(showsRed, 2002.0, 2008.0)
+        assertTrue(link.shows(red, 2010.0))
+    }
+
+    @Test fun parseOnlyCompletePilotResults() {
+        val packet = String(red)
+        assertEquals(true, PilotReply.matches(showsRed.replace(":", " : "), packet))
+        assertNull(PilotReply.matches(showsRed.dropLast(1), packet))
+        assertNull(PilotReply.matches(showsRed + " trailing", packet))
+        assertNull(PilotReply.matches(showsRed.replace("result", "error"), packet))
+        assertNull(PilotReply.matches(showsRed.replace("getPilot", "setPilot"), packet))
+    }
+
     @Test fun wakingLampGetsTimeForHeldCopiesBeforeAResend() {
         val link = LinkConfirmation()
         link.onReply(showsRed, 994.0, 1000.0)
@@ -90,6 +128,9 @@ class BulbLinkTest {
         link.expect(blue, 1000.0)
         link.expect(blue.copyOf(), 5000.0)
         assertEquals(1000.0, link.lastActivityAt, 0.0)
+        assertTrue(link.idle(9001.0))
+        link.expect(red, 9002.0)
+        assertFalse(link.idle(9003.0))
     }
 
     /** A loopback lamp that applies setPilot packets handed to it and answers getPilot. */
@@ -108,7 +149,8 @@ class BulbLinkTest {
                     val text = String(packet.data, 0, packet.length)
                     methods.add(text.substringAfter("\"method\":\"").substringBefore('"'))
                     if (dropEvery > 0 && ++seen % dropEvery == 0) continue
-                    val out = """{"method":"getPilot","id":${PilotReply.int(text, "id")},"result":{$state}}""".toByteArray()
+                    val id = PilotReply.id(requireNotNull(PilotReply.parse(text)))
+                    val out = """{"method":"getPilot","id":$id,"result":{$state}}""".toByteArray()
                     socket.send(DatagramPacket(out, out.size, packet.socketAddress))
                 }
             } catch (_: SocketException) { }
@@ -147,6 +189,24 @@ class BulbLinkTest {
             val stopped = link.queries
             Thread.sleep(100)
             assertEquals(stopped, link.queries)
+        }
+    }
+
+    @Test fun captureHoldPausesReadsAndResumesSameColor() {
+        FakeLamp().use { lamp ->
+            lamp.state = """"state":true,"r":255,"dimming":50"""
+            BulbLink("127.0.0.1", lamp.socket.localPort) {}.use { link ->
+                link.expect(red)
+                link.start()
+                waitFor("confirmed") { link.shows(red) }
+                link.state.invalidate()
+                Thread.sleep(100)
+                val queries = link.queries
+                Thread.sleep(120)
+                assertEquals(queries, link.queries)
+                link.expect(red)
+                waitFor("resumed") { link.shows(red) }
+            }
         }
     }
 

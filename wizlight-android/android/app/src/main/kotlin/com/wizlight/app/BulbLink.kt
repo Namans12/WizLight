@@ -1,5 +1,10 @@
 package com.wizlight.app
 
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.Strictness
+
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -23,43 +28,42 @@ internal interface LinkObserver {
 
 /** Compares a getPilot reply with the setPilot packet it should reflect (desktop pilot_state_matches). */
 internal object PilotReply {
-    private val CHANNELS = arrayOf("r", "g", "b", "c", "w")
+    private val parser = GsonBuilder().setStrictness(Strictness.STRICT).create()
+    private val channels = arrayOf("r", "g", "b", "c", "w")
 
-    fun int(json: String, name: String): Int? {
-        val start = valueStart(json, name) ?: return null
-        var end = start
-        if (end < json.length && json[end] == '-') end++
-        while (end < json.length && json[end].isDigit()) end++
-        return json.substring(start, end).toIntOrNull()
+    fun parse(text: String): JsonObject? = try {
+        parser.fromJson(text, JsonObject::class.java)
+    } catch (_: JsonParseException) {
+        null
     }
 
-    fun bool(json: String, name: String): Boolean? {
-        val start = valueStart(json, name) ?: return null
-        return when {
-            json.startsWith("true", start) -> true
-            json.startsWith("false", start) -> false
-            else -> null
-        }
-    }
+    private fun number(obj: JsonObject, key: String): Int? =
+        obj[key]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull()
 
-    private fun valueStart(json: String, name: String): Int? {
-        val key = json.indexOf("\"$name\":")
-        if (key < 0) return null
-        var at = key + name.length + 3
-        while (at < json.length && json[at] == ' ') at++
-        return at
-    }
+    private fun state(obj: JsonObject): Boolean? =
+        obj["state"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
 
-    /** null when the reply carries no lamp state, so it is evidence of nothing. */
-    fun matches(reply: String, packet: String): Boolean? {
-        val on = bool(reply, "state") ?: return null
-        if (on != bool(packet, "state")) return false
+    fun id(obj: JsonObject): Int? = number(obj, "id")
+
+    /** Missing fields and protocol errors cannot renew a previous match. */
+    fun matches(reply: JsonObject, params: JsonObject): Boolean? {
+        val method = reply["method"] ?: return null
+        if (!method.isJsonPrimitive || method.asString != "getPilot" || reply.has("error")) return null
+        val result = reply["result"]?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val on = state(result) ?: return null
+        if (on != state(params)) return false
         if (!on) return true
-        val dimming = int(packet, "dimming")
-        if (dimming != null && abs((int(reply, "dimming") ?: return false) - dimming) > 1) return false
-        val temp = int(packet, "temp")
-        if (temp != null) return int(reply, "temp") == temp
-        return CHANNELS.all { (int(reply, it) ?: 0) == (int(packet, it) ?: 0) }
+        val dimming = number(params, "dimming")
+        if (dimming != null) {
+            val reported = number(result, "dimming") ?: return null
+            if (reported !in 0..100 || abs(reported - dimming) > 1) return false
+        }
+        val temp = number(params, "temp")
+        if (temp != null) return number(result, "temp") == temp
+        return channels.all { key ->
+            val actual = if (result.has(key)) number(result, key) ?: return null else 0
+            actual == (number(params, key) ?: 0)
+        }
     }
 }
 
@@ -69,7 +73,8 @@ internal object PilotReply {
  */
 internal class LinkConfirmation {
     private class Expected(val packet: ByteArray, var createdAt: Double) {
-        val text = String(packet, Charsets.UTF_8)
+        val params = PilotReply.parse(String(packet, Charsets.UTF_8))?.getAsJsonObject("params")
+        var matchedAt = Double.NEGATIVE_INFINITY
         var lastAttemptAt = createdAt
         var confirmed = false
         var mismatchSince: Double? = null
@@ -97,15 +102,20 @@ internal class LinkConfirmation {
         lastActivityAt = now
     }
 
-    @Synchronized fun invalidate() { expected = null }
+    @Synchronized fun invalidate() {
+        expected = null
+        lastReplyAt = null
+    }
+
+    @Synchronized fun idle(now: Double) = expected == null || now - lastActivityAt >= IDLE_PAUSE
 
     /** The chain stopped: old replies no longer describe the link. */
     @Synchronized fun paused() { lastReplyAt = null }
 
     @Synchronized fun shows(packet: ByteArray, now: Double): Boolean {
         val want = expected ?: return false
-        val reply = lastReplyAt ?: return false
-        return want.confirmed && want.mismatchSince == null && now - reply < REFRESH_SKIP_AGE &&
+        return lastReplyAt != null && want.confirmed && want.mismatchSince == null &&
+            now - want.matchedAt < REFRESH_SKIP_AGE &&
             want.packet.contentEquals(packet)
     }
 
@@ -115,15 +125,16 @@ internal class LinkConfirmation {
         return if (now - reply < HOT_WINDOW) 1 else 2
     }
 
-    @Synchronized fun onReply(reply: String, sentAt: Double, now: Double): ByteArray? {
+    @Synchronized fun onReply(reply: JsonObject, sentAt: Double, now: Double): ByteArray? {
         outageResends = 0
         if (now - (lastReplyAt ?: sentAt) >= GAP_WINDOW) awakeSince = now
         lastReplyAt = now
         val want = expected ?: return null
         // A query sent before this update cannot confirm or retry it.
         if (sentAt < want.createdAt) return null
-        val matches = PilotReply.matches(reply, want.text) ?: return null
+        val matches = PilotReply.matches(reply, want.params ?: return null) ?: return null
         if (matches) {
+            want.matchedAt = now
             want.mismatchSince = null
             if (!want.confirmed) {
                 want.confirmed = true
@@ -142,8 +153,10 @@ internal class LinkConfirmation {
             want.resends = 0
         }
         if (want.resends >= MAX_RESENDS && now - want.lastAttemptAt >= RETRY_COOLDOWN) want.resends = 0
-        // A lamp that just woke is still working through the copies the access point held for it.
-        if (want.resends >= MAX_RESENDS || now - maxOf(want.lastAttemptAt, awakeSince) < RESEND_AFTER) return null
+        // A slow stream of replies must not restart the wake grace indefinitely.
+        val firstMismatch = want.mismatchSince ?: now.also { want.mismatchSince = it }
+        val wake = minOf(awakeSince, firstMismatch)
+        if (want.resends >= MAX_RESENDS || now - maxOf(want.lastAttemptAt, wake) < RESEND_AFTER) return null
         want.resends++
         return resend(want, now)
     }
@@ -165,6 +178,7 @@ internal class LinkConfirmation {
     companion object {
         // Desktop fast_udp_sender.py values, in milliseconds.
         const val GAP_WINDOW = 40.0
+        const val IDLE_PAUSE = 8000.0
         const val HOT_WINDOW = 12.0
         const val REFRESH_SKIP_AGE = 500.0
         const val RESEND_AFTER = 35.0
@@ -236,7 +250,7 @@ internal class BulbLink(
         }
     }
 
-    private fun idle() = now() - state.lastActivityAt > IDLE_PAUSE
+    private fun idle() = state.idle(now())
 
     private fun chain(socket: DatagramSocket, answered: () -> Unit) {
         val pending = LinkedHashMap<Int, Double>()
@@ -297,7 +311,8 @@ internal class BulbLink(
             }
             now = now()
             val text = String(reply.data, 0, reply.length, Charsets.UTF_8)
-            val id = PilotReply.int(text, "id") ?: continue
+            val snapshot = PilotReply.parse(text) ?: continue
+            val id = PilotReply.id(snapshot) ?: continue
             val sentAt = pending[id] ?: continue
             // A newer snapshot supersedes older queries; never read those as a change back.
             while (pending.keys.first() != id) pending.remove(pending.keys.first())
@@ -306,7 +321,7 @@ internal class BulbLink(
             heardAt = now
             replies++
             answered()
-            state.onReply(text, sentAt, now)?.let(resend)
+            state.onReply(snapshot, sentAt, now)?.let(resend)
         }
     }
 
@@ -320,7 +335,6 @@ internal class BulbLink(
         private const val REPLY_TIMEOUT = 300.0
         private const val QUERY_INTERVAL = 5.5
         private const val OVERLAP_DURATION = 10_000.0
-        private const val IDLE_PAUSE = 60_000.0
         private const val RESET_PACE = 100.0
         private const val SLOW_AFTER = 5_000.0
         private const val SLOW_INTERVAL = 1_000.0

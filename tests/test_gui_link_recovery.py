@@ -30,6 +30,13 @@ def tick(app):
     WizLightModernGUI._check_link_silence(app)
 
 
+def test_paused_link_is_not_reported_as_an_outage():
+    app = make_app([{"ip": "10.0.0.2", "paused": True, "reachable": False, "silent_for_s": None}])
+    tick(app)
+    app._poll_sync_bulbs.assert_not_called()
+    assert "monitoring paused" in WizLightModernGUI._link_summary(app)
+
+
 def test_two_second_gap_does_not_trigger_recovery():
     stats = [{"ip": "10.0.0.2", "silent_for_s": 2.0}]
     app = make_app(stats)

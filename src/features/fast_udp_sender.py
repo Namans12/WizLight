@@ -75,7 +75,7 @@ _LINK_OVERLAP_DURATION = 10.0
 _LINK_FAST_RTT_MS = 25.0
 # Stop the chain when nothing has been sent for this long (paused video); the
 # next colour change restarts it. Refreshes of an unchanged picture do not count.
-_LINK_IDLE_PAUSE = 60.0
+_LINK_IDLE_PAUSE = 8.0
 # A refresh of a colour the bulb reported within this long adds nothing.
 _REFRESH_SKIP_AGE = 0.5
 # Re-send an update the bulb does not report showing, at most this many times.
@@ -156,6 +156,8 @@ def expected_pilot_state(
 def pilot_state_matches(result: Mapping, expected: tuple) -> bool:
     """Whether a getPilot result shows the state from expected_pilot_state()."""
 
+    if any(type(result[k]) is not int for k in ("r", "g", "b", "c", "w", "temp", "dimming") if k in result):
+        return False
     if isinstance(expected, WhiteState):
         try:
             return (
@@ -173,7 +175,7 @@ def pilot_state_matches(result: Mapping, expected: tuple) -> bool:
         reported = tuple(int(result.get(name, 0)) for name in ("r", "g", "b", "c", "w"))
         if reported != (r, g, b, c, w):
             return False
-        return dimming is None or abs(int(result.get("dimming", dimming)) - dimming) <= 1
+        return dimming is None or abs(int(result.get("dimming")) - dimming) <= 1
     except (TypeError, ValueError):
         return False
 
@@ -499,7 +501,7 @@ class BulbUDPSocket:
 
 class _Expectation:
     __slots__ = ("packet", "state", "created_at", "last_attempt_at", "resends", "confirmed",
-                 "recovering", "mismatch_since")
+                 "recovering", "mismatch_since", "matched_at")
 
     def __init__(self, packet: bytes, state: tuple, now: float):
         self.packet = packet
@@ -510,6 +512,7 @@ class _Expectation:
         self.confirmed = False
         self.recovering = False
         self.mismatch_since: Optional[float] = None
+        self.matched_at = 0.0
 
 
 class BulbLinkMonitor:
@@ -561,6 +564,7 @@ class BulbLinkMonitor:
         self._resends = 0
         self._rssi: Optional[int] = None
         self._paused = False
+        self._held = False
         self._last_error: Optional[str] = None
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"WiZLink-{ip}")
         self._thread.start()
@@ -573,6 +577,7 @@ class BulbLinkMonitor:
             if current is None or current.packet != packet:
                 self._last_activity = now
                 self._expected = _Expectation(packet, state, now)
+                self._held = False
                 self._updates += 1
         self._wake_event.set()
 
@@ -580,14 +585,24 @@ class BulbLinkMonitor:
         """A capture hold cancels confirmation and recovery for the old scene."""
         with self._lock:
             self._expected = None
+            self._held = True
+            self._last_reply_at = 0.0
+        self._wake_event.set()
+
+    def _idle(self) -> bool:
+        return self._held or time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE
+
+    def _fresh_match_locked(self, now: float) -> bool:
+        expected = self._expected
+        return (expected is not None and expected.confirmed and expected.mismatch_since is None
+                and not self._paused and now - expected.matched_at < _REFRESH_SKIP_AGE)
 
     def shows(self, packet: bytes) -> bool:
         """Whether the bulb has just reported showing exactly this update."""
         with self._lock:
             expected = self._expected
-            return (expected is not None and expected.packet == packet and expected.confirmed
-                    and expected.mismatch_since is None and not self._paused
-                    and time.perf_counter() - self._last_reply_at < _REFRESH_SKIP_AGE)
+            return (expected is not None and expected.packet == packet
+                    and self._fresh_match_locked(time.perf_counter()))
 
     def burst_size(self) -> int:
         """One copy on a responsive link, one spare otherwise, a full burst before any reply."""
@@ -652,7 +667,9 @@ class BulbLinkMonitor:
             if sequence != oldest:
                 pending.pop(oldest)
                 self._superseded += 1
-            result = reply.get("result")
+            result = reply.get("result") if (
+                "error" not in reply and reply.get("method", "getPilot") == "getPilot"
+            ) else None
             return (result if isinstance(result, dict) else {}), pending.pop(sequence)
         if probe and not self._stop_event.is_set():
             return None
@@ -668,7 +685,7 @@ class BulbLinkMonitor:
         reconnecting = False
         try:
             while not self._stop_event.is_set():
-                if time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE:
+                if self._idle():
                     if not self._paused:
                         pending.clear()
                         overlap_until = 0.0
@@ -676,7 +693,7 @@ class BulbLinkMonitor:
                             self._last_reply_at = 0.0
                             self._paused = True
                     self._wake_event.clear()
-                    if time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE:
+                    if self._idle() and not self._stop_event.is_set():
                         self._wake_event.wait(0.5)
                     continue
                 if self._paused:
@@ -695,6 +712,8 @@ class BulbLinkMonitor:
                             pacer.sleep(last_query + _LINK_OVERLAP_INTERVAL - time.perf_counter())
                         if self._stop_event.is_set():
                             return
+                        if self._held:
+                            break
                         sequence = sequence % 1_000_000 + 1
                         last_query = pending[sequence] = time.perf_counter()
                         self._queries += 1
@@ -704,6 +723,8 @@ class BulbLinkMonitor:
                             self._socket_resets += 1
                             overlap_until = 0.0
                             break
+                    if not pending or self._held:
+                        continue
                     response = self._await_reply(sock, pending)
                     if response is None:
                         overlap_until = time.perf_counter() + _LINK_OVERLAP_DURATION
@@ -792,6 +813,7 @@ class BulbLinkMonitor:
                 return
             if pilot_state_matches(result, expected.state):
                 expected.mismatch_since = None
+                expected.matched_at = now
                 if expected.confirmed:
                     return
                 expected.confirmed = True
@@ -821,10 +843,13 @@ class BulbLinkMonitor:
                 if (expected.resends >= _CONFIRM_MAX_RESENDS
                         and now - expected.last_attempt_at >= _CONFIRM_RETRY_COOLDOWN):
                     expected.resends = 0
-                # A bulb that just woke is still working through the copies
-                # the access point held for it. Give those the usual time.
+                # Allow one wake grace period. A slow link can report a gap
+                # on every reply, but it cannot move the first mismatch.
+                if expected.mismatch_since is None:
+                    expected.mismatch_since = now
+                wake = min(self._awake_since, expected.mismatch_since)
                 if (expected.resends < _CONFIRM_MAX_RESENDS
-                        and now - max(expected.last_attempt_at, self._awake_since) >= _CONFIRM_RESEND_AFTER):
+                        and now - max(expected.last_attempt_at, wake) >= _CONFIRM_RESEND_AFTER):
                     expected.resends += 1
                     expected.last_attempt_at = now
                     self._resends += 1
@@ -846,13 +871,13 @@ class BulbLinkMonitor:
                 # Seconds without any reply (since start if it never replied);
                 # None while the chain is paused for lack of colour updates.
                 "silent_for_s": (
-                    None if self._paused else now - max(self._last_reply_at, self._started_at)
+                    None if self._held or self._paused else now - max(self._last_reply_at, self._started_at)
                 ),
                 "socket_resets": self._socket_resets,
                 "reconnects": self._reconnects,
                 "timeout_resends": self._timeout_resends,
                 "reachable": bool(self._last_reply_at) and now - self._last_reply_at < 1.5,
-                "paused": self._paused,
+                "paused": self._held or self._paused,
                 "reply_gaps_over_1s": self._reply_gaps,
                 "max_reply_gap_ms": self._longest_reply_gap * 1000 if self._longest_reply_gap else None,
                 "current_reply_gap_ms": (now - self._last_reply_at) * 1000 if self._last_reply_at else None,
@@ -870,7 +895,7 @@ class BulbLinkMonitor:
                 "confirmed": self._confirmed_count,
                 "stale_events": self._stale_events,
                 "recoveries": self._recoveries,
-                "state_confirmed": bool(self._expected and self._expected.confirmed),
+                "state_confirmed": self._fresh_match_locked(now),
                 "recovery_ms": (
                     sorted(self._recovery_ms)[len(self._recovery_ms) // 2]
                 ) if self._recovery_ms else None,

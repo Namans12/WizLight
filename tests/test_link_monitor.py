@@ -484,6 +484,56 @@ def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):
     assert monitor._await_reply(Replies(), pending)[0] == {"seq": 2}
 
 
+def test_repeated_slow_mismatches_cannot_restart_wake_grace(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    retries = []
+    monitor = udp.BulbLinkMonitor("synthetic", resend=retries.append)
+    monitor.expect(b"blue", udp.expected_pilot_state((0, 0, 255, 0), 255))
+    start = monitor._expected.created_at
+    for i in range(1, 11):
+        now = start + i * .060
+        monitor._awake_since = now
+        monitor._check({"state": True, "r": 255, "dimming": 100}, now)
+        assert len(retries) == min(i - 1, udp._CONFIRM_MAX_RESENDS)
+
+
+def test_only_matching_status_renews_confirmation(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    clock = [10.0]
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
+    monitor = udp.BulbLinkMonitor("synthetic")
+    monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
+    match = {"state": True, "r": 255, "dimming": 100}
+    monitor._last_reply_at = clock[0]
+    monitor._check(match, clock[0])
+    assert monitor.shows(b"red")
+    clock[0] += 1
+    monitor._last_reply_at = clock[0]
+    monitor._check({"error": 1}, clock[0])
+    assert not monitor.shows(b"red") and not monitor.stats["state_confirmed"]
+    monitor._check(match, clock[0])
+    assert monitor.shows(b"red")
+    assert not udp.pilot_state_matches({"state": True, "r": 255}, monitor._expected.state)
+    assert not udp.pilot_state_matches({**match, "dimming": 100.9}, monitor._expected.state)
+
+
+def test_capture_hold_pauses_reads_and_resumes_same_color(bulb):
+    pool = udp.FastBulbSenderPool(prewarm_ips=["127.0.0.1"], keep_awake=True)
+    try:
+        red = {"127.0.0.1": (255, 0, 0, 0)}
+        pool.send_payload_map(red, 128)
+        assert _wait(lambda: pool.link_stats[0]["state_confirmed"])
+        pool.invalidate()
+        assert _wait(lambda: pool.link_stats[0]["paused"], timeout=.8)
+        reads = pool.link_stats[0]["queries"]
+        time.sleep(.12)
+        assert pool.link_stats[0]["queries"] == reads
+        pool.send_payload_map(red, 128)
+        assert _wait(lambda: pool.link_stats[0]["confirmed"] == 2)
+    finally:
+        pool.close()
+
+
 def test_waking_bulb_gets_time_for_held_copies_before_a_resend(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
     retries = []

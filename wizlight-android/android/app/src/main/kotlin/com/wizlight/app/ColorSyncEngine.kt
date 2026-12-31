@@ -899,8 +899,20 @@ class ColorSyncEngine {
             abs(meanB - previousMeanB)) / (3.0 * 255.0)
         // Below a quarter of full level the thresholds shrink with the picture: a cut
         // between dark shots cannot move pixels by a tenth of full scale (desktop parity).
-        val level = max(meanR + meanG + meanB, previousMeanR + previousMeanG + previousMeanB) / (3.0 * 255.0)
+        val priorLevel = (previousMeanR + previousMeanG + previousMeanB) / 3.0
+        val currentLevel = (meanR + meanG + meanB) / 3.0
+        val level = max(currentLevel, priorLevel) / 255.0
         val cutScale = (level / 0.25).coerceIn(0.2, 1.0)
+        val low = minOf(priorLevel, currentLevel)
+        val high = maxOf(priorLevel, currentLevel)
+        // Only modest changes that preserve hue can be fades. Check the
+        // luma pattern below too, so a different dark shot can still snap.
+        val gain = if (high > 0) low / high else 0.0
+        fun residual(before: Double, after: Double) =
+            if (priorLevel < currentLevel) abs(before - after * gain) else abs(before * gain - after)
+        val sameHue = cutScale < 1.0 && gain >= 0.5 && high - low <= 18.0 &&
+            (residual(previousMeanR, meanR) + residual(previousMeanG, meanG) +
+                residual(previousMeanB, meanB)) / 3.0 <= 1.5
         previousMeanR = meanR
         previousMeanG = meanG
         previousMeanB = meanB
@@ -920,8 +932,16 @@ class ColorSyncEngine {
         // FPS / smoothing / delta don't oscillate every frame (desktop parity).
         // Match the desktop RGB threshold. Mean RGB movement is a lower
         // bound on mean per-pixel movement, so it also clears the 0.10 gate.
-        val hueCut = colorChange > 0.12 * cutScale
+        var hueCut = colorChange > 0.12 * cutScale
         lastSceneCut = (histTv > 0.30 && diff > 0.10 * cutScale) || hueCut
+        if (lastSceneCut && sameHue) {
+            var error = 0.0
+            for (i in current.indices) error += residual(previous[i].toDouble(), current[i].toDouble())
+            if (error / n <= 1.5 / 255.0) {
+                lastSceneCut = false
+                hueCut = false
+            }
+        }
         if (lastSceneCut) cutsDetected += 1
         motionHistory.addLast(if (hueCut) max(diff, colorChange) else diff)
         while (motionHistory.size > 5) motionHistory.removeFirst()
