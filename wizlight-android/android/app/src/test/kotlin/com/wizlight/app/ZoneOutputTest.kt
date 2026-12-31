@@ -14,6 +14,17 @@ class ZoneOutputTest {
         assertTrue(ZoneOutput.neutralStrength(0.01) > 0.9)
     }
 
+    @Test fun faintTintsFadeOutOfTheGrayCurveGradually() {
+        assertEquals(1.0, ZoneOutput.grayDimmingWeight(0.0, 0.5), 1e-12)
+        assertEquals(0.5, ZoneOutput.grayDimmingWeight(0.075, 0.5), 1e-12)
+        assertEquals(0.0, ZoneOutput.grayDimmingWeight(0.15, 0.5), 1e-12)
+        assertEquals(0.0, ZoneOutput.grayDimmingWeight(1.0, 1.0), 1e-12)
+        // Saturation is absolute, as on desktop, so noise in a dark area stays gray.
+        val (sat, value) = ZoneOutput.gridStats(IntArray(4) { 0xFF0A0A0C.toInt() })
+        assertEquals(2 / 255.0, sat, 1e-12)
+        assertEquals(12 / 255.0, value, 1e-12)
+    }
+
     @Test fun eachRegionDimsWithItsOwnPicture() {
         val dimming = ZoneDimming()
         val out = dimming.update(mapOf("left" to (0.05 to 255), "right" to (1.0 to 255)), 20, true)

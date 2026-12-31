@@ -1,0 +1,368 @@
+package com.wizlight.app
+
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.PortUnreachableException
+import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+/** What the sender needs to know about each lamp's link. Implementations must not block. */
+internal interface LinkObserver {
+    /** [packet] is about to be delivered to [ip]. */
+    fun expect(ip: String, packet: ByteArray)
+    /** The lamp has just reported showing exactly [packet]. */
+    fun shows(ip: String, packet: ByteArray): Boolean
+    /** How many copies of a new color this link needs. */
+    fun copies(ip: String): Int
+    /** A capture hold or target change: stop confirming and resending the old scene. */
+    fun invalidate()
+}
+
+/** Compares a getPilot reply with the setPilot packet it should reflect (desktop pilot_state_matches). */
+internal object PilotReply {
+    private val CHANNELS = arrayOf("r", "g", "b", "c", "w")
+
+    fun int(json: String, name: String): Int? {
+        val start = valueStart(json, name) ?: return null
+        var end = start
+        if (end < json.length && json[end] == '-') end++
+        while (end < json.length && json[end].isDigit()) end++
+        return json.substring(start, end).toIntOrNull()
+    }
+
+    fun bool(json: String, name: String): Boolean? {
+        val start = valueStart(json, name) ?: return null
+        return when {
+            json.startsWith("true", start) -> true
+            json.startsWith("false", start) -> false
+            else -> null
+        }
+    }
+
+    private fun valueStart(json: String, name: String): Int? {
+        val key = json.indexOf("\"$name\":")
+        if (key < 0) return null
+        var at = key + name.length + 3
+        while (at < json.length && json[at] == ' ') at++
+        return at
+    }
+
+    /** null when the reply carries no lamp state, so it is evidence of nothing. */
+    fun matches(reply: String, packet: String): Boolean? {
+        val on = bool(reply, "state") ?: return null
+        if (on != bool(packet, "state")) return false
+        if (!on) return true
+        val dimming = int(packet, "dimming")
+        if (dimming != null && abs((int(reply, "dimming") ?: return false) - dimming) > 1) return false
+        val temp = int(packet, "temp")
+        if (temp != null) return int(reply, "temp") == temp
+        return CHANNELS.all { (int(reply, it) ?: 0) == (int(packet, it) ?: 0) }
+    }
+}
+
+/**
+ * Delivery bookkeeping for one lamp; no threads or sockets. Times are milliseconds.
+ * Functions that return a packet ask the caller to send one more copy of it.
+ */
+internal class LinkConfirmation {
+    private class Expected(val packet: ByteArray, var createdAt: Double) {
+        val text = String(packet, Charsets.UTF_8)
+        var lastAttemptAt = createdAt
+        var confirmed = false
+        var mismatchSince: Double? = null
+        var resends = 0
+    }
+
+    private var expected: Expected? = null
+    private var awakeSince = 0.0
+    private var outageResends = 0
+    var lastReplyAt: Double? = null
+        private set
+    /** Last time the wanted color changed; refreshes of a still picture do not count. */
+    var lastActivityAt = 0.0
+        private set
+    var confirmedCount = 0
+        private set
+    var resendCount = 0
+        private set
+    var lastConfirmMs = 0.0
+        private set
+
+    @Synchronized fun expect(packet: ByteArray, now: Double) {
+        if (expected?.packet?.contentEquals(packet) == true) return
+        expected = Expected(packet, now)
+        lastActivityAt = now
+    }
+
+    @Synchronized fun invalidate() { expected = null }
+
+    /** The chain stopped: old replies no longer describe the link. */
+    @Synchronized fun paused() { lastReplyAt = null }
+
+    @Synchronized fun shows(packet: ByteArray, now: Double): Boolean {
+        val want = expected ?: return false
+        val reply = lastReplyAt ?: return false
+        return want.confirmed && want.mismatchSince == null && now - reply < REFRESH_SKIP_AGE &&
+            want.packet.contentEquals(packet)
+    }
+
+    /** One copy to a lamp that is listening, one spare otherwise, three before any reply. */
+    @Synchronized fun copies(now: Double): Int {
+        val reply = lastReplyAt ?: return 3
+        return if (now - reply < HOT_WINDOW) 1 else 2
+    }
+
+    @Synchronized fun onReply(reply: String, sentAt: Double, now: Double): ByteArray? {
+        outageResends = 0
+        if (now - (lastReplyAt ?: sentAt) >= GAP_WINDOW) awakeSince = now
+        lastReplyAt = now
+        val want = expected ?: return null
+        // A query sent before this update cannot confirm or retry it.
+        if (sentAt < want.createdAt) return null
+        val matches = PilotReply.matches(reply, want.text) ?: return null
+        if (matches) {
+            want.mismatchSince = null
+            if (!want.confirmed) {
+                want.confirmed = true
+                confirmedCount++
+                lastConfirmMs = now - want.createdAt
+            }
+            return null
+        }
+        if (want.confirmed) {
+            // Require a sustained mismatch: one delayed report must not cause flicker.
+            val since = want.mismatchSince ?: now.also { want.mismatchSince = it }
+            if (now - since < STALE_AFTER) return null
+            want.confirmed = false
+            want.createdAt = since
+            want.lastAttemptAt = now - RESEND_AFTER
+            want.resends = 0
+        }
+        if (want.resends >= MAX_RESENDS && now - want.lastAttemptAt >= RETRY_COOLDOWN) want.resends = 0
+        // A lamp that just woke is still working through the copies the access point held for it.
+        if (want.resends >= MAX_RESENDS || now - maxOf(want.lastAttemptAt, awakeSince) < RESEND_AFTER) return null
+        want.resends++
+        return resend(want, now)
+    }
+
+    @Synchronized fun onTimeout(now: Double): ByteArray? {
+        val want = expected ?: return null
+        if (want.confirmed || outageResends >= OUTAGE_MAX_RESENDS ||
+            now - want.lastAttemptAt < OUTAGE_RESEND_INTERVAL) return null
+        outageResends++
+        return resend(want, now)
+    }
+
+    private fun resend(want: Expected, now: Double): ByteArray {
+        want.lastAttemptAt = now
+        resendCount++
+        return want.packet
+    }
+
+    companion object {
+        // Desktop fast_udp_sender.py values, in milliseconds.
+        const val GAP_WINDOW = 40.0
+        const val HOT_WINDOW = 12.0
+        const val REFRESH_SKIP_AGE = 500.0
+        const val RESEND_AFTER = 35.0
+        const val STALE_AFTER = 35.0
+        const val MAX_RESENDS = 4
+        const val RETRY_COOLDOWN = 1000.0
+        const val OUTAGE_RESEND_INTERVAL = 250.0
+        const val OUTAGE_MAX_RESENDS = 12
+    }
+}
+
+/**
+ * Keeps one lamp's radio awake with read-only getPilot queries, each sent as soon as the last is
+ * answered, and uses the replies to confirm the color (desktop BulbLinkMonitor).
+ */
+internal class BulbLink(
+    private val ip: String,
+    private val port: Int = 38899,
+    private val resend: (ByteArray) -> Unit,
+) : AutoCloseable {
+    val state = LinkConfirmation()
+    @Volatile private var closed = false
+    @Volatile private var socket: DatagramSocket? = null
+    @Volatile var queries = 0
+        private set
+    @Volatile var replies = 0
+        private set
+    private val wake = Object()
+    private val worker = Thread({ run() }, "WizLink-$ip").apply { isDaemon = true }
+
+    fun start() = apply { worker.start() }
+
+    fun expect(packet: ByteArray) {
+        state.expect(packet, now())
+        synchronized(wake) { wake.notifyAll() }
+    }
+
+    fun shows(packet: ByteArray) = state.shows(packet, now())
+    fun copies() = state.copies(now())
+
+    /** Never joins: callers may be on the capture thread. */
+    override fun close() {
+        closed = true
+        socket?.close()
+        synchronized(wake) { wake.notifyAll() }
+    }
+
+    private fun run() {
+        var errorDelay = ERROR_BACKOFF_MIN
+        while (!closed) {
+            if (idle()) {
+                state.paused()
+                synchronized(wake) { while (!closed && idle()) wake.wait(500L) }
+                continue
+            }
+            try {
+                DatagramSocket().use {
+                    socket = it
+                    if (closed) return
+                    it.connect(InetAddress.getByName(ip), port)
+                    chain(it) { errorDelay = ERROR_BACKOFF_MIN }
+                }
+            } catch (_: Exception) {
+                // Network change or closed socket: reopen after a short, doubling pause.
+                if (closed) return
+                pause(errorDelay)
+                errorDelay = minOf(errorDelay * 2, ERROR_BACKOFF_MAX)
+            }
+        }
+    }
+
+    private fun idle() = now() - state.lastActivityAt > IDLE_PAUSE
+
+    private fun chain(socket: DatagramSocket, answered: () -> Unit) {
+        val pending = LinkedHashMap<Int, Double>()
+        val reply = DatagramPacket(ByteArray(2048), 2048)
+        var overlapUntil = 0.0
+        var lastQuery = Double.NEGATIVE_INFINITY
+        var heardAt = now()
+        while (!closed && !idle()) {
+            var now = now()
+            val oldest = pending.entries.firstOrNull()
+            if (oldest != null && now - oldest.value >= REPLY_TIMEOUT) {
+                pending.remove(oldest.key)
+                overlapUntil = 0.0
+                state.onTimeout(now)?.let(resend)
+                continue
+            }
+            // A single dropped query must not stall a link that was answering.
+            val lastReply = state.lastReplyAt
+            if (oldest != null && pending.size == 1 && now >= overlapUntil && lastReply != null &&
+                now - oldest.value >= LinkConfirmation.GAP_WINDOW &&
+                oldest.value - lastReply < LinkConfirmation.HOT_WINDOW
+            ) overlapUntil = now + OVERLAP_DURATION
+
+            val silent = now - heardAt >= SLOW_AFTER
+            val limit = if (!silent && now < overlapUntil) 2 else 1
+            val nextQuery = lastQuery + if (silent) SLOW_INTERVAL else QUERY_INTERVAL
+            if (pending.size < limit && now >= nextQuery) {
+                sequence = sequence % 1_000_000 + 1
+                val query = """{"method":"getPilot","id":$sequence,"params":{}}""".toByteArray()
+                now = now()
+                pending[sequence] = now
+                lastQuery = now
+                queries++
+                try {
+                    socket.send(DatagramPacket(query, query.size))
+                } catch (_: PortUnreachableException) {
+                    pause(RESET_PACE)
+                }
+                continue
+            }
+            // Sleep in receive until the next thing is due.
+            var due = if (pending.size < limit) nextQuery else Double.MAX_VALUE
+            pending.entries.firstOrNull()?.let {
+                due = minOf(due, it.value + REPLY_TIMEOUT)
+                val probeAt = it.value + LinkConfirmation.GAP_WINDOW
+                if (limit == 1 && probeAt > now) due = minOf(due, probeAt)
+            }
+            socket.soTimeout = (due - now).coerceIn(1.0, 500.0).let { Math.ceil(it).toInt() }
+            reply.length = reply.data.size
+            try {
+                socket.receive(reply)
+            } catch (_: SocketTimeoutException) {
+                continue
+            } catch (_: PortUnreachableException) {
+                // "No reply", not a broken socket: keep going at a gentle pace.
+                pause(RESET_PACE)
+                continue
+            }
+            now = now()
+            val text = String(reply.data, 0, reply.length, Charsets.UTF_8)
+            val id = PilotReply.int(text, "id") ?: continue
+            val sentAt = pending[id] ?: continue
+            // A newer snapshot supersedes older queries; never read those as a change back.
+            while (pending.keys.first() != id) pending.remove(pending.keys.first())
+            pending.remove(id)
+            if (now - (state.lastReplyAt ?: sentAt) >= LinkConfirmation.GAP_WINDOW) overlapUntil = now + OVERLAP_DURATION
+            heardAt = now
+            replies++
+            answered()
+            state.onReply(text, sentAt, now)?.let(resend)
+        }
+    }
+
+    private var sequence = 0
+
+    private fun pause(ms: Double) = synchronized(wake) { if (!closed) wake.wait(ms.toLong()) }
+
+    private fun now() = System.nanoTime() / 1_000_000.0
+
+    companion object {
+        private const val REPLY_TIMEOUT = 300.0
+        private const val QUERY_INTERVAL = 5.5
+        private const val OVERLAP_DURATION = 10_000.0
+        private const val IDLE_PAUSE = 60_000.0
+        private const val RESET_PACE = 100.0
+        private const val SLOW_AFTER = 5_000.0
+        private const val SLOW_INTERVAL = 1_000.0
+        private const val ERROR_BACKOFF_MIN = 50.0
+        private const val ERROR_BACKOFF_MAX = 500.0
+    }
+}
+
+/** One [BulbLink] per selected lamp, opened when its first color is sent. */
+internal class BulbLinks(private val resend: (String, ByteArray) -> Unit) : LinkObserver, AutoCloseable {
+    private val links = ConcurrentHashMap<String, BulbLink>()
+    private var targets: Set<String> = emptySet()
+    private var closed = false
+
+    @Synchronized fun setTargets(ips: Set<String>) {
+        targets = ips
+        for (ip in links.keys - ips) links.remove(ip)?.close()
+    }
+
+    override fun expect(ip: String, packet: ByteArray) {
+        val link = links[ip] ?: synchronized(this) {
+            if (closed || ip !in targets) return
+            links.getOrPut(ip) { BulbLink(ip) { resend(ip, it) }.also { it.expect(packet) }.start() }
+        }
+        link.expect(packet)
+    }
+
+    override fun shows(ip: String, packet: ByteArray) = links[ip]?.shows(packet) == true
+    override fun copies(ip: String) = links[ip]?.copies() ?: 3
+    override fun invalidate() = links.values.forEach { it.state.invalidate() }
+
+    fun stats(): List<Map<String, Any?>> = links.map { (ip, link) ->
+        mapOf(
+            "ip" to ip, "queries" to link.queries, "replies" to link.replies,
+            "confirmed" to link.state.confirmedCount, "resends" to link.state.resendCount,
+            "lastConfirmMs" to link.state.lastConfirmMs,
+        )
+    }
+
+    @Synchronized override fun close() {
+        closed = true
+        links.values.forEach { it.close() }
+        links.clear()
+    }
+}

@@ -77,7 +77,7 @@ class EngineSettingsTest {
 
     @Test fun smoothedTransitionQueuesItsLastShadeBeforePeriodicRefresh() {
         val red = single(65, 0, 0)
-        val pink = single(65, 25, 25)
+        val pink = single(65, 15, 15) // small enough not to be a cut
         fun rig() = Rig {
             bulbTargets = twoLamps
             brightnessFollow = false
@@ -108,6 +108,41 @@ class EngineSettingsTest {
             rig.frame(single(255 - 20 * step, 5 * step, 20 * step), n, 33)
             assertFalse(rig.engine.lastSceneCut)
         }
+    }
+
+    @Test fun darkRedAndMutedPinkSwitchInOneUpdate() {
+        val red = single(65, 0, 0)
+        val pink = single(65, 25, 25)
+        for ((from, to) in listOf(red to pink, pink to red)) {
+            val expected = Rig { bulbTargets = twoLamps }.also { it.frame(to, n) }.batches.single()
+            val playing = Rig { bulbTargets = twoLamps }
+            playing.frame(from, n)
+            playing.frame(to, n, 33)
+            assertEquals(expected, playing.batches.last())
+        }
+    }
+
+    @Test fun cutBetweenDarkShotsIsDetectedButADarkFadeIsNot() {
+        val rig = Rig { bulbTargets = twoLamps }
+        rig.frame(single(30, 14, 8), n, 33)
+        rig.frame(single(6, 14, 30), n, 33)
+        assertTrue(rig.engine.lastSceneCut)
+        for (step in 0..24) {
+            rig.frame(single(6 - step / 5, 14 - step / 2, 30 - step), n, 33)
+            assertFalse(rig.engine.lastSceneCut)
+        }
+    }
+
+    @Test fun faintTintCannotSwingSceneBrightness() {
+        val levels = (0..60 step 4).map { tint ->
+            val rig = Rig { bulbTargets = twoLamps; minBrightness = 0 }
+            rig.frame(single(160, 160 - tint / 2, 160 - tint), n)
+            rig.engine.outputBrightness
+        }
+        // Same end points as the desktop test: pure gray and clear tints are unchanged.
+        assertEquals(95, levels.first())
+        assertEquals(185, levels.last())
+        assertTrue(levels.zipWithNext().all { (a, b) -> b - a in 0..20 })
     }
 
     @Test fun blackModesFadeHoldAndResumeAtBothLamps() {

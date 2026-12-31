@@ -59,7 +59,7 @@ class ColorSyncEngine {
     var smoothing = 0.2
     var colorBoost = 1.18
     var colorAlgorithm = "auto"
-    var minBrightness = 20
+    var minBrightness = 0
     var minColorDelta = 8
     var edgeWeight = 1.5
     var predictiveSmoothing = true
@@ -74,7 +74,9 @@ class ColorSyncEngine {
             field = value
             whiteTargets = value.mapNotNull { t -> t.whiteMac?.let { t.ip to it } }.toMap()
             roseTargets = value.mapNotNull { t -> t.roseMac?.let { t.ip to it } }.toMap()
+            bulbLinks?.setTargets(value.map { it.ip }.toSet())
         }
+    @Volatile private var bulbLinks: BulbLinks? = null
     private var whiteTargets: Map<String, String> = emptyMap()
     private var roseTargets: Map<String, String> = emptyMap()
     var syncProfile = "auto"        // "auto" | "cinema" | "action"
@@ -118,6 +120,7 @@ class ColorSyncEngine {
     // (desktop _process_region / _finalize_output_brightness per region).
     private val regionDimming = ZoneDimming()
     private val regionNeutral = mutableMapOf<String, Double>()
+    private val regionGray = mutableMapOf<String, Double>()
     private val regionBrightness = mutableMapOf<String, Int>()
     var outputBrightness = 255
         private set
@@ -218,7 +221,13 @@ class ColorSyncEngine {
         profileProbe?.close()
         profileProbe = BulbProfileProbe()
         udpSocket = socket
-        outputSender = LatestWizSender(
+        bulbLinks?.close()
+        lateinit var sender: LatestWizSender
+        val links = BulbLinks { ip, packet -> sender.resendIfLatest(ip, packet) }
+        links.setTargets(bulbTargets.map { it.ip }.toSet())
+        bulbLinks = links
+        sender = LatestWizSender(
+            link = links,
             transmit = { ip, payload ->
                 val address = InetAddress.getByName(ip)
                 socket.send(DatagramPacket(payload, payload.size, address, WIZ_PORT))
@@ -233,6 +242,7 @@ class ColorSyncEngine {
                 }
             },
         )
+        outputSender = sender
     }
 
     fun reset() {
@@ -282,6 +292,8 @@ class ColorSyncEngine {
         // Closing the socket first ensures a blocked sender cannot transmit
         // after the session has stopped, even if joining the worker times out.
         udpSocket?.close()
+        bulbLinks?.close()
+        bulbLinks = null
         outputSender?.close()
         outputSender = null
         udpSocket = null
@@ -643,9 +655,11 @@ class ColorSyncEngine {
         val perRegion = regionGrids.isNotEmpty()
         val regionValue = mutableMapOf<String, Double>()
         regionNeutral.clear()
+        regionGray.clear()
         for ((region, grid) in regionGrids) {
             val (sat, value) = ZoneOutput.gridStats(grid)
             regionNeutral[region] = neutralStrength(sat)
+            regionGray[region] = ZoneOutput.grayDimmingWeight(sat, value)
             regionValue[region] = value
         }
         val tNeutral = ((0.06 - avgSat) / 0.06).coerceIn(0.0, 1.0)
@@ -677,11 +691,14 @@ class ColorSyncEngine {
                     (regionValue[region] ?: avgValue) to max(color.r, max(color.g, color.b))
                 },
                 minBrightness,
-                brightnessFollow, fixedBrightness, regionNeutral,
+                brightnessFollow, fixedBrightness, regionGray,
             ))
             outputBrightness = regionBrightness.values.maxOrNull() ?: 255
         } else {
-            outputBrightness = dimmingPolicy.value(avgValue, minBrightness, peak, brightnessFollow, fixedBrightness, sceneNeutral)
+            outputBrightness = dimmingPolicy.value(
+                avgValue, minBrightness, peak, brightnessFollow, fixedBrightness,
+                ZoneOutput.grayDimmingWeight(avgSat, avgValue),
+            )
         }
         val targetColors = extractedTargets.mapValues { (_, color) ->
             // Desktop order: boost -> adapt -> orange trim -> normalize to full drive.
@@ -804,6 +821,7 @@ class ColorSyncEngine {
             "datagramsSent" to datagramsSent,
             "sendErrors" to sendErrors,
             "sendError" to lastSendError,
+            "links" to (bulbLinks?.stats() ?: emptyList<Any>()),
             "mode" to effectiveMode,
             "requestedFps" to maxFps,
             "currentFps" to currentFps,
@@ -879,6 +897,10 @@ class ColorSyncEngine {
         val meanB = sumB / n
         val colorChange = (abs(meanR - previousMeanR) + abs(meanG - previousMeanG) +
             abs(meanB - previousMeanB)) / (3.0 * 255.0)
+        // Below a quarter of full level the thresholds shrink with the picture: a cut
+        // between dark shots cannot move pixels by a tenth of full scale (desktop parity).
+        val level = max(meanR + meanG + meanB, previousMeanR + previousMeanG + previousMeanB) / (3.0 * 255.0)
+        val cutScale = (level / 0.25).coerceIn(0.2, 1.0)
         previousMeanR = meanR
         previousMeanG = meanG
         previousMeanB = meanB
@@ -898,8 +920,8 @@ class ColorSyncEngine {
         // FPS / smoothing / delta don't oscillate every frame (desktop parity).
         // Match the desktop RGB threshold. Mean RGB movement is a lower
         // bound on mean per-pixel movement, so it also clears the 0.10 gate.
-        val hueCut = colorChange > 0.12
-        lastSceneCut = (histTv > 0.30 && diff > 0.10) || hueCut
+        val hueCut = colorChange > 0.12 * cutScale
+        lastSceneCut = (histTv > 0.30 && diff > 0.10 * cutScale) || hueCut
         if (lastSceneCut) cutsDetected += 1
         motionHistory.addLast(if (hueCut) max(diff, colorChange) else diff)
         while (motionHistory.size > 5) motionHistory.removeFirst()

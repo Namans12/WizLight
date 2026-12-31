@@ -54,6 +54,13 @@ internal object CaptureFormatPolicy {
         return freshNeededSinceMs == 0L || nowMs - freshNeededSinceMs >= STALE_REPLAY_GRACE_MS
     }
 
+    /**
+     * A new frame arrived. After a still picture the next poll can be a whole slow interval away, so
+     * capture now, or once the maximum rate allows. null: polling is already keeping up.
+     */
+    fun wakeDelayMs(pictureWasStill: Boolean, sinceCaptureMs: Long, maxFps: Int): Long? =
+        if (!pictureWasStill) null else (1000L / maxOf(1, maxFps) - sinceCaptureMs).coerceAtLeast(0L)
+
     fun isFp16Pq(pixelStride: Int, actualDataSpace: Int, bt2020Pq: Int): Boolean =
         pixelStride >= 8 && actualDataSpace == bt2020Pq
 

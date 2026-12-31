@@ -188,6 +188,7 @@ class ScreenCaptureService : Service() {
                 return
             }
             val startedAt = SystemClock.elapsedRealtime()
+            lastCaptureAtMs = startedAt
             try {
                 captureFrame()
             } catch (error: Exception) {
@@ -203,6 +204,25 @@ class ScreenCaptureService : Service() {
             val frameDelay = max(5L, (1000L / max(engine.currentFps, 1)) - elapsed)
             captureHandler?.postDelayed(this, frameDelay)
         }
+    }
+
+    // Capture thread. Only moves the next poll earlier; the frame still takes the guarded path.
+    private var lastCaptureAtMs = 0L
+    private var pictureWasStill = false
+    private val frameArrival = ImageReader.OnImageAvailableListener { reader ->
+        val handler = captureHandler ?: return@OnImageAvailableListener
+        if (!isRunning || reader !== imageReader) return@OnImageAvailableListener
+        val delay = CaptureFormatPolicy.wakeDelayMs(
+            pictureWasStill, SystemClock.elapsedRealtime() - lastCaptureAtMs, engine.maxFps,
+        ) ?: return@OnImageAvailableListener
+        pictureWasStill = false
+        handler.removeCallbacks(captureRunnable)
+        handler.postDelayed(captureRunnable, delay)
+    }
+
+    private fun watchFrames() {
+        val handler = captureHandler ?: return
+        try { imageReader?.setOnImageAvailableListener(frameArrival, handler) } catch (_: Exception) { }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -277,6 +297,7 @@ class ScreenCaptureService : Service() {
                 throw error
             }
             imageReader = replacement
+            watchFrames()
             previousReader?.close()
             latestGrids = null
             cachedContentBounds = null
@@ -313,7 +334,7 @@ class ScreenCaptureService : Service() {
                 engine.colorBoost = intent.getDoubleExtra(EXTRA_COLOR_BOOST, 1.18).coerceIn(1.0, 1.8)
                 engine.edgeWeight = intent.getDoubleExtra(EXTRA_EDGE_WEIGHT, 1.5).coerceIn(1.0, 2.5)
                 engine.colorAlgorithm = engine.normalizeAlgorithm(intent.getStringExtra(EXTRA_COLOR_ALGORITHM))
-                engine.minBrightness = intent.getIntExtra(EXTRA_MIN_BRIGHTNESS, 20).coerceIn(0, 80)
+                engine.minBrightness = intent.getIntExtra(EXTRA_MIN_BRIGHTNESS, 0).coerceIn(0, 80)
                 engine.minColorDelta = intent.getIntExtra(EXTRA_MIN_COLOR_DELTA, 8).coerceIn(2, 48)
                 engine.adaptiveFps = intent.getBooleanExtra(EXTRA_ADAPTIVE_FPS, true)
                 engine.predictiveSmoothing = intent.getBooleanExtra(EXTRA_PREDICTIVE_SMOOTHING, true)
@@ -426,6 +447,8 @@ class ScreenCaptureService : Service() {
         captureThread = HandlerThread("WizLightCaptureThread").also { it.start() }
         captureHandler = Handler(captureThread!!.looper)
         isRunning = true
+        pictureWasStill = false
+        watchFrames()
         captureHandler?.post(captureRunnable)
         SyncSessionRegistry.running(sessionId)
     }
@@ -491,6 +514,7 @@ class ScreenCaptureService : Service() {
             { imageReader?.acquireLatestImage() },
             { switchToSdrCapture() },
         ) ?: run {
+            pictureWasStill = true
             if (wasHdrReader && !hdrReaderActive) return
             if (runWatchdog()) return
             // Static screens produce no new frames (VirtualDisplay only pushes
@@ -512,6 +536,7 @@ class ScreenCaptureService : Service() {
             maybePostStatus()
             return
         }
+        pictureWasStill = false
         lastFreshFrameAtMs = SystemClock.elapsedRealtime()
         guard.frameArrived(lastFreshFrameAtMs)
         lastAcquiredAtMs = lastFreshFrameAtMs
@@ -600,6 +625,7 @@ class ScreenCaptureService : Service() {
             replacement = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
             display.surface = replacement.surface
             imageReader = replacement
+            watchFrames()
             hdrReaderActive = false
             hdrCaptureActive = false
             engine.capturedPixelsAreSrgb = false
@@ -659,6 +685,7 @@ class ScreenCaptureService : Service() {
                 ) ?: throw IllegalStateException("Projection unavailable")
                 virtualDisplay = newDisplay
                 imageReader = newReader
+                watchFrames()
                 newReader = null
                 try { oldDisplay.release() } catch (_: Exception) {}
                 try { oldReader?.close() } catch (_: Exception) {}

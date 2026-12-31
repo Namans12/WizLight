@@ -7,6 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CaptureFormatPolicyTest {
+    @Test fun newFrameWakesOnlyAStillPictureAndRespectsTheMaximumRate() {
+        assertEquals(null, CaptureFormatPolicy.wakeDelayMs(false, 500, 25))
+        assertEquals(0L, CaptureFormatPolicy.wakeDelayMs(true, 90, 25))
+        assertEquals(30L, CaptureFormatPolicy.wakeDelayMs(true, 10, 25))
+    }
+
     @Test fun hdrAcquisitionFailureFallsBackBeforeAnyImageExists() {
         var fallback = false
         val image = CaptureFormatPolicy.acquire<Any>(true, { throw UnsupportedOperationException("format") }) {

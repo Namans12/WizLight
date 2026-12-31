@@ -219,7 +219,7 @@ class MainActivity : FlutterActivity() {
         putExtra(ScreenCaptureService.EXTRA_COLOR_BOOST, call.argument<Double>("colorBoost") ?: 1.18)
         putExtra(ScreenCaptureService.EXTRA_EDGE_WEIGHT, call.argument<Double>("edgeWeight") ?: 1.5)
         putExtra(ScreenCaptureService.EXTRA_COLOR_ALGORITHM, call.argument<String>("colorAlgorithm") ?: "auto")
-        putExtra(ScreenCaptureService.EXTRA_MIN_BRIGHTNESS, call.argument<Int>("minBrightness") ?: 20)
+        putExtra(ScreenCaptureService.EXTRA_MIN_BRIGHTNESS, call.argument<Int>("minBrightness") ?: 0)
         putExtra(ScreenCaptureService.EXTRA_MIN_COLOR_DELTA, call.argument<Int>("minColorDelta") ?: 8)
         putExtra(ScreenCaptureService.EXTRA_ADAPTIVE_FPS, call.argument<Boolean>("adaptiveFps") ?: true)
         putExtra(ScreenCaptureService.EXTRA_PREDICTIVE_SMOOTHING, call.argument<Boolean>("predictiveSmoothing") ?: true)

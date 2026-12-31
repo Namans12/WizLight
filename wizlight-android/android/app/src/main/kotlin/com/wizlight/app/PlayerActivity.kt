@@ -261,7 +261,7 @@ class PlayerActivity : Activity() {
         engine.colorBoost = intent.getDoubleExtra(ScreenCaptureService.EXTRA_COLOR_BOOST, 1.18).coerceIn(1.0, 1.8)
         engine.edgeWeight = intent.getDoubleExtra(ScreenCaptureService.EXTRA_EDGE_WEIGHT, 1.5).coerceIn(1.0, 2.5)
         engine.colorAlgorithm = engine.normalizeAlgorithm(intent.getStringExtra(ScreenCaptureService.EXTRA_COLOR_ALGORITHM))
-        engine.minBrightness = intent.getIntExtra(ScreenCaptureService.EXTRA_MIN_BRIGHTNESS, 20).coerceIn(0, 80)
+        engine.minBrightness = intent.getIntExtra(ScreenCaptureService.EXTRA_MIN_BRIGHTNESS, 0).coerceIn(0, 80)
         engine.minColorDelta = intent.getIntExtra(ScreenCaptureService.EXTRA_MIN_COLOR_DELTA, 8).coerceIn(2, 48)
         engine.adaptiveFps = intent.getBooleanExtra(ScreenCaptureService.EXTRA_ADAPTIVE_FPS, true)
         engine.predictiveSmoothing = intent.getBooleanExtra(ScreenCaptureService.EXTRA_PREDICTIVE_SMOOTHING, true)

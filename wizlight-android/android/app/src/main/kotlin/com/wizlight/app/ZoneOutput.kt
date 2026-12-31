@@ -16,7 +16,7 @@ internal object ZoneOutput {
         for (pixel in grid) {
             val r = (pixel shr 16) and 0xFF; val g = (pixel shr 8) and 0xFF; val b = pixel and 0xFF
             val mx = maxOf(r, g, b)
-            if (mx > 0) sat += (mx - minOf(r, g, b)).toDouble() / mx
+            sat += (mx - minOf(r, g, b)) / 255.0
             value += mx / 255.0
         }
         val n = maxOf(1, grid.size).toDouble()
@@ -26,6 +26,15 @@ internal object ZoneOutput {
     /** Desktop _neutral_strength: smoothstep of how far average saturation sits under 0.06. */
     fun neutralStrength(avgSaturation: Double): Double {
         val t = ((0.06 - avgSaturation) / 0.06).coerceIn(0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    /**
+     * Desktop _gray_dimming_weight: how much of the gray dimming curve a scene gets. The tint is
+     * relative to the scene's value and fades over a wide range, so a faint tint cannot swing the light.
+     */
+    fun grayDimmingWeight(avgSaturation: Double, avgValue: Double): Double {
+        val t = (1.0 - avgSaturation / maxOf(avgValue, 1e-6) / 0.30).coerceIn(0.0, 1.0)
         return t * t * (3.0 - 2.0 * t)
     }
 }

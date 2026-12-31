@@ -79,6 +79,52 @@ class LatestWizSenderTest {
         assertFalse(sender.offer("a", "late".toByteArray()))
     }
 
+    private class FakeLink(var copies: Int = 1, var showing: Boolean = false) : LinkObserver {
+        val expected = Collections.synchronizedList(mutableListOf<String>())
+        @Volatile var invalidated = 0
+        override fun expect(ip: String, packet: ByteArray) { expected.add(String(packet)) }
+        override fun shows(ip: String, packet: ByteArray) = showing
+        override fun copies(ip: String) = copies
+        override fun invalidate() { invalidated++ }
+    }
+
+    @Test fun linkDecidesCopiesAndSkipsConfirmedRefreshes() {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
+        val link = FakeLink()
+        val sender = LatestWizSender({ _, bytes -> calls.add(String(bytes)) }, {}, retryGapMs = 1, link = link)
+        fun send(value: String) { sender.offer("a", value.toByteArray()); Thread.sleep(80) }
+        try {
+            send("one")
+            assertEquals(listOf("one"), calls.toList())
+            link.showing = true
+            send("one")
+            assertEquals("a confirmed refresh is not sent", 1, calls.size)
+            link.copies = 2
+            send("two")
+            assertEquals("a new color is always sent", listOf("one", "two", "two"), calls.toList())
+            assertEquals(listOf("one", "two"), link.expected.toList())
+        } finally {
+            sender.close()
+        }
+    }
+
+    @Test fun linkCanRepeatOnlyTheLatestColorAndNeverAfterAHoldOrStop() {
+        val calls = Collections.synchronizedList(mutableListOf<String>())
+        val link = FakeLink()
+        val sender = LatestWizSender({ _, bytes -> calls.add(String(bytes)) }, {}, link = link)
+        sender.offer("a", "old".toByteArray()); Thread.sleep(80)
+        sender.offer("a", "new".toByteArray()); Thread.sleep(80)
+        assertFalse(sender.resendIfLatest("a", "old".toByteArray()))
+        assertTrue(sender.resendIfLatest("a", "new".toByteArray()))
+        sender.invalidate()
+        assertEquals(1, link.invalidated)
+        assertFalse(sender.resendIfLatest("a", "new".toByteArray()))
+        sender.offer("a", "new".toByteArray()); Thread.sleep(80)
+        sender.close()
+        assertFalse(sender.resendIfLatest("a", "new".toByteArray()))
+        assertEquals(listOf("old", "new", "new", "new"), calls.toList())
+    }
+
     @Test fun reportsSendFailures() {
         val failure = CountDownLatch(1)
         val sender = LatestWizSender({ _, _ -> throw IllegalStateException("offline") },
