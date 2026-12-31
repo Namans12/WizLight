@@ -712,3 +712,29 @@ def test_black_gpu_falls_back_only_if_cpu_sees_bright_screen(monkeypatch, cpu_br
         assert gpu.released
     else:
         assert engine._gpu_capture is gpu
+
+
+def test_persistent_black_backs_off_winrt_but_cpu_picture_recovers_immediately(monkeypatch):
+    from unittest.mock import Mock
+
+    engine = OptimizedScreenSync(lambda _: None, OptimizedCaptureConfig(use_gpu=True))
+    black = np.zeros((24, 24, 3), dtype=np.uint8)
+    engine._gpu_capture = Mock(is_active=True, backend="dxgi", last_error=None)
+    engine._gpu_capture.grab.return_value = black
+    engine._capture_mss_frame = Mock(return_value=black)
+    engine._try_windows_capture = Mock(return_value=None)
+    now = [10.0]
+    monkeypatch.setattr(sync_module.time, "perf_counter", lambda: now[0])
+    for offset in [0, 1, 3, 5, 7, 9, 11, 13]:
+        now[0] = 10.0 + offset
+        assert engine._capture_frame() is black
+    assert engine._capture_mss_frame.call_count == 7
+    assert engine._try_windows_capture.call_count == 3
+    events = engine.debug_snapshot["stall_events"]
+    assert [event["at_s"] for event in events if event["stage"] == "winrt_probe"] == [11, 15, 23]
+    bright = np.full_like(black, 128)
+    engine._capture_mss_frame.return_value = bright
+    now[0] += 2
+    assert engine._capture_frame() is bright
+    assert engine._try_windows_capture.call_count == 4
+    assert engine._capture_method == "mss"

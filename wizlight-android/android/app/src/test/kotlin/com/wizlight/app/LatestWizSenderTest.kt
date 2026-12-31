@@ -83,6 +83,7 @@ class LatestWizSenderTest {
         val expected = Collections.synchronizedList(mutableListOf<String>())
         @Volatile var invalidated = 0
         override fun expect(ip: String, packet: ByteArray) { expected.add(String(packet)) }
+        override fun onFirstWrite(ip: String, packet: ByteArray) {}
         override fun shows(ip: String, packet: ByteArray) = showing
         override fun copies(ip: String) = copies
         override fun invalidate() { invalidated++ }
@@ -123,6 +124,31 @@ class LatestWizSenderTest {
         sender.close()
         assertFalse(sender.resendIfLatest("a", "new".toByteArray()))
         assertEquals(listOf("old", "new", "new", "new"), calls.toList())
+    }
+
+    @Test fun pausedReaderResumesOnlyAfterFirstSocketAttemptEvenOnFailure() {
+        for (fail in listOf(false, true)) {
+            val calls = Collections.synchronizedList(mutableListOf<String>())
+            val resumed = CountDownLatch(1)
+            val link = object : LinkObserver {
+                override fun expect(ip: String, packet: ByteArray) { calls.add("register") }
+                override fun onFirstWrite(ip: String, packet: ByteArray) {
+                    calls.add("resume")
+                    resumed.countDown()
+                }
+                override fun shows(ip: String, packet: ByteArray) = false
+                override fun copies(ip: String) = 1
+                override fun invalidate() {}
+            }
+            LatestWizSender({ _, _ ->
+                calls.add("write")
+                if (fail) throw java.io.IOException("offline")
+            }, {}, link = link).use { sender ->
+                sender.offer("a", byteArrayOf(1))
+                assertTrue(resumed.await(2, TimeUnit.SECONDS))
+                assertEquals(listOf("register", "write", "resume"), calls.toList())
+            }
+        }
     }
 
     @Test fun reportsSendFailures() {

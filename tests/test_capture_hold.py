@@ -73,7 +73,7 @@ def test_live_tuning_on_static_frames_respects_blank_hold(monkeypatch):
     assert engine.config.smoothing == .05
 
 
-def test_hold_polls_early_but_confirmation_keeps_full_guard(monkeypatch):
+def test_hold_and_confirmation_both_keep_normal_guard_pacing(monkeypatch):
     updates = []
     engine = OptimizedScreenSync(updates.append)
     blank = np.zeros((90, 160, 3), dtype=np.uint8)
@@ -91,6 +91,6 @@ def test_hold_polls_early_but_confirmation_keeps_full_guard(monkeypatch):
                         lambda *_: waits.append((engine._idle_frame, len(updates))))
     engine._running = True
     engine._sync_loop_inner()
-    assert waits[:4] == [(True, 0), (False, 0), (True, 0), (False, 0)]
+    assert waits[:4] == [(False, 0)] * 4
     assert len(updates) == 1
     assert updates[0]["all"][1] > 200

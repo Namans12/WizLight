@@ -94,7 +94,11 @@ internal class LatestWizSender(
             repeatable[ip] = payload
             link?.expect(ip, payload)
         }
-        send(ip, payload)
+        try {
+            send(ip, payload)
+        } finally {
+            if (first) link?.onFirstWrite(ip, payload)
+        }
     }
 
     private fun send(ip: String, payload: ByteArray): Boolean {

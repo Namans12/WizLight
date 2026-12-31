@@ -134,6 +134,19 @@ def detect_content_bounds(
     if height < 8 or width < 8:
         return (0, 0, width, height)
 
+    # If both outer rows and both outer columns are active, the original
+    # search necessarily returns the full image. Use its exact luma and
+    # thresholds. Ambiguous, cropped and non-byte frames take the full path.
+    if image.dtype == np.uint8:
+        for edge in (image[0], image[-1], image[:, 0], image[:, -1]):
+            brightness = (edge[:, 0] * np.float32(0.2126)
+                          + edge[:, 1] * np.float32(0.7152)
+                          + edge[:, 2] * np.float32(0.0722))
+            if not (brightness > threshold).mean() > min_active_ratio:
+                break
+        else:
+            return (0, 0, width, height)
+
     # Avoid allocating a full three-channel float image on the usual uint8
     # capture path; each channel is promoted during the weighted operations.
     # Preserve the prior float32 conversion for other input dtypes.

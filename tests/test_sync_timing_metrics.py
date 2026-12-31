@@ -33,3 +33,28 @@ def test_timing_snapshot_reports_sampled_averages_and_tail():
     assert snapshot["capture_time_p95_ms"] == pytest.approx(2.9)
     assert snapshot["processing_time_ms"] == pytest.approx(5.0)
     assert snapshot["processing_time_p95_ms"] == pytest.approx(5.9)
+
+
+def test_slow_guarded_captures_are_logged_and_history_is_bounded(monkeypatch):
+    import numpy as np
+
+    engine = OptimizedScreenSync(lambda _: pytest.fail("blank leaked"))
+    blank = np.zeros((90, 160, 3), dtype=np.uint8)
+    clock = [1.0]
+
+    def capture():
+        clock[0] += .125
+        engine._running = clock[0] < 9
+        return blank
+
+    monkeypatch.setattr("src.features.screen_sync_v2.time.perf_counter", lambda: clock[0])
+    monkeypatch.setattr(engine, "_capture_frame", capture)
+    monkeypatch.setattr(engine, "_wait_for_next_frame", lambda *_: None)
+    engine._running = True
+    engine._sync_loop_inner()
+    snapshot = engine.debug_snapshot
+    assert snapshot["max_capture_time_ms"] == 125
+    assert len(snapshot["stall_events"]) == 50
+    assert snapshot["stall_events"][-1] == {
+        "at_s": 9, "stage": "capture", "duration_ms": 125, "backend": "mss",
+    }

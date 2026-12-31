@@ -555,6 +555,7 @@ class BulbLinkMonitor:
         self._timeout_resends = 0
         self._reply_gaps = 0
         self._longest_reply_gap = 0.0
+        self._link_events: deque = deque(maxlen=50)
         self._rtts: deque = deque(maxlen=240)
         self._confirm_ms: deque = deque(maxlen=60)
         self._queries = 0
@@ -708,6 +709,7 @@ class BulbLinkMonitor:
         sequence = 0
         pending: dict[int, float] = {}
         overlap_until = last_query = 0.0
+        replace_expired = replaced = False
         pacer = FramePacer()
         error_delay = _LINK_ERROR_BACKOFF_MIN
         reconnecting = False
@@ -727,6 +729,7 @@ class BulbLinkMonitor:
                 if self._paused:
                     with self._lock:
                         # Silence is measured from the resume, not the pause.
+                        replace_expired = replaced = False
                         self._started_at = time.perf_counter()
                         self._outage_resends = 0
                         self._paused = False
@@ -735,7 +738,8 @@ class BulbLinkMonitor:
                         sock = self._connect()
                         if reconnecting:
                             self._reconnects += 1
-                    overlap = time.perf_counter() < overlap_until
+                    overlap = replace_expired or time.perf_counter() < overlap_until
+                    replace_expired = False
                     while len(pending) < (2 if overlap else 1):
                         if overlap:
                             pacer.sleep(last_query + _LINK_OVERLAP_INTERVAL - time.perf_counter())
@@ -787,6 +791,12 @@ class BulbLinkMonitor:
                         continue
                     if result is None:
                         overlap_until = 0.0
+                        # Keep the spare's ID until its own deadline. Fill the
+                        # expired slot once per silence, never a sliding burst.
+                        if pending and not replaced and now - max(self._last_reply_at, self._started_at) < _LINK_SLOW_AFTER:
+                            replace_expired = replaced = True
+                        self._link_events.append({"stage": "timeout", "at_s": now,
+                                                  "duration_ms": round((now - sent_at) * 1000, 3)})
                         self._timeouts += 1
                         expected = self._expected
                         if (expected is not None and not expected.confirmed
@@ -800,6 +810,7 @@ class BulbLinkMonitor:
                             resend_packet = expected.packet
                     else:
                         self._outage_resends = 0
+                        replaced = False
                         self._replies += 1
                         if now - (self._last_reply_at or sent_at) >= _LINK_GAP_WINDOW:
                             overlap_until = now + _LINK_OVERLAP_DURATION
@@ -807,6 +818,9 @@ class BulbLinkMonitor:
                         # Include timeouts before the first reply on wake.
                         # The intentional pause itself is outside this window.
                         gap = now - (self._last_reply_at or self._started_at)
+                        if gap >= 0.050:
+                            self._link_events.append({"stage": "reply_gap", "at_s": now,
+                                                      "duration_ms": round(gap * 1000, 3)})
                         self._longest_reply_gap = max(self._longest_reply_gap, gap)
                         self._reply_gaps += int(gap >= 1.0)
                         self._last_reply_at = now
@@ -912,6 +926,7 @@ class BulbLinkMonitor:
                 "timeout_resends": self._timeout_resends,
                 "reachable": bool(self._last_reply_at) and now - self._last_reply_at < 1.5,
                 "paused": self._held or self._paused,
+                "link_events": list(self._link_events),
                 "reply_gaps_over_1s": self._reply_gaps,
                 "max_reply_gap_ms": self._longest_reply_gap * 1000 if self._longest_reply_gap else None,
                 "current_reply_gap_ms": (now - self._last_reply_at) * 1000 if self._last_reply_at else None,

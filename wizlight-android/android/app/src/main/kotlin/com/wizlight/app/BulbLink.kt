@@ -18,6 +18,8 @@ import kotlin.math.abs
 internal interface LinkObserver {
     /** [packet] is about to be delivered to [ip]. */
     fun expect(ip: String, packet: ByteArray)
+    /** Release a paused status chain after the first socket attempt, even on failure. */
+    fun onFirstWrite(ip: String, packet: ByteArray)
     /** The lamp has just reported showing exactly [packet]. */
     fun shows(ip: String, packet: ByteArray): Boolean
     /** How many copies of a new color this link needs. */
@@ -84,6 +86,9 @@ internal class LinkConfirmation {
     private var expected: Expected? = null
     private var awakeSince = 0.0
     private var outageResends = 0
+    private var awaitingWrite = false
+    @Volatile var generation = 0L
+        private set
     var lastReplyAt: Double? = null
         private set
     /** Last time the wanted color changed; refreshes of a still picture do not count. */
@@ -96,21 +101,40 @@ internal class LinkConfirmation {
     var lastConfirmMs = 0.0
         private set
 
-    @Synchronized fun expect(packet: ByteArray, now: Double) {
+    @Synchronized fun expect(packet: ByteArray, now: Double, deferWake: Boolean = false) {
         if (expected?.packet?.contentEquals(packet) == true) return
+        val waking = idle(now)
+        awaitingWrite = deferWake && waking
+        if (waking) {
+            // First registration can already have a fresh radio observation.
+            // A true pause or invalidate must discard any pre-pause reply.
+            if (expected != null) paused()
+            generation++
+        }
         expected = Expected(packet, now)
         lastActivityAt = now
     }
 
-    @Synchronized fun invalidate() {
-        expected = null
-        lastReplyAt = null
+    @Synchronized fun onFirstWrite(packet: ByteArray): Boolean {
+        if (!awaitingWrite || expected?.packet?.contentEquals(packet) != true) return false
+        awaitingWrite = false
+        return true
     }
 
-    @Synchronized fun idle(now: Double) = expected == null || now - lastActivityAt >= IDLE_PAUSE
+    @Synchronized fun invalidate() {
+        generation++
+        expected = null
+        awaitingWrite = false
+        paused()
+    }
 
-    /** The chain stopped: old replies no longer describe the link. */
-    @Synchronized fun paused() { lastReplyAt = null }
+    @Synchronized fun idle(now: Double) = awaitingWrite || expected == null || now - lastActivityAt >= IDLE_PAUSE
+
+    /** A new session gets a fresh retry budget, even after a long outage. */
+    @Synchronized fun paused() {
+        lastReplyAt = null
+        outageResends = 0
+    }
 
     @Synchronized fun shows(packet: ByteArray, now: Double): Boolean {
         val want = expected ?: return false
@@ -211,9 +235,13 @@ internal class BulbLink(
 
     fun start() = apply { worker.start() }
 
-    fun expect(packet: ByteArray) {
-        state.expect(packet, now())
-        synchronized(wake) { wake.notifyAll() }
+    fun expect(packet: ByteArray, deferWake: Boolean = false) {
+        state.expect(packet, now(), deferWake)
+        if (!deferWake) synchronized(wake) { wake.notifyAll() }
+    }
+
+    fun onFirstWrite(packet: ByteArray) {
+        if (state.onFirstWrite(packet)) synchronized(wake) { wake.notifyAll() }
     }
 
     fun shows(packet: ByteArray) = state.shows(packet, now())
@@ -258,29 +286,43 @@ internal class BulbLink(
         var overlapUntil = 0.0
         var lastQuery = Double.NEGATIVE_INFINITY
         var heardAt = now()
-        while (!closed && !idle()) {
+        val generation = state.generation
+        var replaced = false
+        var replaceExpired = false
+        var firstQuery = true
+        var wakeProbe = false
+        while (!closed && state.generation == generation && !idle()) {
             var now = now()
             val oldest = pending.entries.firstOrNull()
             if (oldest != null && now - oldest.value >= REPLY_TIMEOUT) {
                 pending.remove(oldest.key)
                 overlapUntil = 0.0
+                wakeProbe = false
+                if (pending.isNotEmpty() && !replaced && now - heardAt < SLOW_AFTER) {
+                    // Refill one expired slot per silence. Preserve the spare's deadline.
+                    replaceExpired = true
+                    replaced = true
+                }
                 state.onTimeout(now)?.let(resend)
                 continue
             }
             // A single dropped query must not stall a link that was answering.
             val lastReply = state.lastReplyAt
-            if (oldest != null && pending.size == 1 && now >= overlapUntil && lastReply != null &&
+            if (oldest != null && pending.size == 1 && now >= overlapUntil &&
                 now - oldest.value >= LinkConfirmation.GAP_WINDOW &&
-                oldest.value - lastReply < LinkConfirmation.HOT_WINDOW
+                (wakeProbe || (lastReply != null && oldest.value - lastReply < LinkConfirmation.HOT_WINDOW))
             ) overlapUntil = now + OVERLAP_DURATION
 
             val silent = now - heardAt >= SLOW_AFTER
-            val limit = if (!silent && now < overlapUntil) 2 else 1
+            val limit = if (!silent && (replaceExpired || now < overlapUntil)) 2 else 1
             val nextQuery = lastQuery + if (silent) SLOW_INTERVAL else QUERY_INTERVAL
             if (pending.size < limit && now >= nextQuery) {
                 sequence = sequence % 1_000_000 + 1
                 val query = """{"method":"getPilot","id":$sequence,"params":{}}""".toByteArray()
                 now = now()
+                wakeProbe = firstQuery && lastReply == null
+                firstQuery = false
+                replaceExpired = false
                 pending[sequence] = now
                 lastQuery = now
                 queries++
@@ -310,6 +352,7 @@ internal class BulbLink(
                 continue
             }
             now = now()
+            if (state.generation != generation || idle()) return
             val text = String(reply.data, 0, reply.length, Charsets.UTF_8)
             val snapshot = PilotReply.parse(text) ?: continue
             val id = PilotReply.id(snapshot) ?: continue
@@ -319,6 +362,8 @@ internal class BulbLink(
             pending.remove(id)
             if (now - (state.lastReplyAt ?: sentAt) >= LinkConfirmation.GAP_WINDOW) overlapUntil = now + OVERLAP_DURATION
             heardAt = now
+            wakeProbe = false
+            replaced = false
             replies++
             answered()
             state.onReply(snapshot, sentAt, now)?.let(resend)
@@ -357,9 +402,13 @@ internal class BulbLinks(private val resend: (String, ByteArray) -> Unit) : Link
     override fun expect(ip: String, packet: ByteArray) {
         val link = links[ip] ?: synchronized(this) {
             if (closed || ip !in targets) return
-            links.getOrPut(ip) { BulbLink(ip) { resend(ip, it) }.also { it.expect(packet) }.start() }
+            links.getOrPut(ip) { BulbLink(ip) { resend(ip, it) }.start() }
         }
-        link.expect(packet)
+        link.expect(packet, deferWake = true)
+    }
+
+    override fun onFirstWrite(ip: String, packet: ByteArray) {
+        links[ip]?.onFirstWrite(packet)
     }
 
     override fun shows(ip: String, packet: ByteArray) = links[ip]?.shows(packet) == true

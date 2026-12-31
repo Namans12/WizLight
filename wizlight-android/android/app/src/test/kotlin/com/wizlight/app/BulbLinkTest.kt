@@ -123,6 +123,50 @@ class BulbLinkTest {
         assertEquals(LinkConfirmation.OUTAGE_MAX_RESENDS, sent)
     }
 
+    @Test fun resumeRequiresLatestWriteAndResetsOutageBudget() {
+        val link = LinkConfirmation()
+        link.expect(blue, 0.0)
+        repeat(LinkConfirmation.OUTAGE_MAX_RESENDS) {
+            assertArrayEquals(blue, link.onTimeout((it + 1) * 300.0))
+        }
+        assertNull(link.onTimeout(5000.0))
+        link.expect(red, 9000.0, deferWake = true)
+        link.expect(blue, 9010.0, deferWake = true)
+        assertFalse(link.onFirstWrite(red))
+        assertTrue(link.idle(9020.0))
+        assertTrue(link.onFirstWrite(blue))
+        assertFalse(link.idle(9030.0))
+        assertArrayEquals(blue, link.onTimeout(9400.0))
+        link.invalidate()
+        assertFalse(link.onFirstWrite(blue))
+        assertTrue(link.idle(9500.0))
+    }
+
+    @Test fun firstLostReadGetsOneEarlySpareOnlyAfterWrite() {
+        DatagramSocket(0, InetAddress.getLoopbackAddress()).use { socket ->
+            BulbLink("127.0.0.1", socket.localPort) {}.use { link ->
+                link.expect(red, deferWake = true)
+                link.start()
+                Thread.sleep(80)
+                assertEquals(0, link.queries)
+                link.onFirstWrite(red)
+                waitFor("first query") { link.queries > 0 }
+                val start = System.nanoTime()
+                waitFor("spare query") { link.queries > 1 }
+                val delay = (System.nanoTime() - start) / 1_000_000
+                assertTrue("spare took $delay ms", delay < 240)
+                Thread.sleep(70)
+                assertEquals(2, link.queries)
+                waitFor("replacement after timeout") { link.queries >= 3 }
+                Thread.sleep(110)
+                assertEquals(3, link.queries)
+                link.state.invalidate()
+                Thread.sleep(330)
+                assertEquals(3, link.queries)
+            }
+        }
+    }
+
     @Test fun refreshOfAStillPictureIsNotActivity() {
         val link = LinkConfirmation()
         link.expect(blue, 1000.0)

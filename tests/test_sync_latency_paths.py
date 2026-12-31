@@ -616,3 +616,17 @@ def test_dark_cut_is_detected_but_a_dark_fade_or_pan_is_not():
         for frame in frames:
             detector.update(frame)
             assert not detector.last_scene_cut
+
+
+def test_edge_shortcut_agrees_with_full_float_crop_on_bars_and_thresholds():
+    from src.features.screen_sync import detect_content_bounds
+
+    rng = np.random.default_rng(47)
+    for extent in (0, 1, 2, 3, 30, 45):
+        for peak in (16, 17, 25, 255):
+            image = rng.integers(0, peak + 1, (80, 100, 3), dtype=np.uint8)
+            image[:extent] = 0
+            image[:, :extent] = 0
+            image[0, :extent] = 255
+            for pixels in (image, image[::-1], image[:, ::-1], image.transpose(1, 0, 2)):
+                assert detect_content_bounds(pixels) == detect_content_bounds(pixels.astype(np.float32))

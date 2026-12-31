@@ -1546,6 +1546,7 @@ class OptimizedScreenSync:
         self._last_sent_colors: dict[str, tuple[int, int, int]] = {}
         self._last_target_colors: dict[str, tuple[int, int, int]] = {}
         self._stats_lock = threading.Lock()
+        self._stall_events: deque = deque(maxlen=50)
         self._pending_tuning = None
         self._last_send_time: Optional[float] = None
         self._send_intervals: deque = deque(maxlen=30)
@@ -1602,6 +1603,7 @@ class OptimizedScreenSync:
         self._rejected_gpu_capture: Optional[GPUCaptureManager] = None
         self._gpu_black_since: Optional[float] = None
         self._gpu_probe_after = 0.0
+        self._reset_black_probe()
         self._gpu_fallback_reason: Optional[str] = None
         self._motion_detector = MotionDetector(self.config.motion_threshold)
         self._color_predictor = ColorPredictor(
@@ -1636,6 +1638,7 @@ class OptimizedScreenSync:
         self._running = True
         self._gpu_black_since = None
         self._gpu_probe_after = 0.0
+        self._reset_black_probe()
         self._gpu_fallback_reason = None
         self._motion_detector.reset()
         self._crop_state = None
@@ -1683,6 +1686,7 @@ class OptimizedScreenSync:
             self._early_wakes = 0
             self._max_poll_time = 0.0
             self._max_wait_overrun = 0.0
+            self._stall_events.clear()
             self._max_capture_time = 0.0
             self._max_processing_time = 0.0
             self._capture_status = "OK"
@@ -1741,6 +1745,33 @@ class OptimizedScreenSync:
             self._executor.shutdown(wait=False)
             self._executor = None
         
+    def _record_event(self, stage: str, end: float, elapsed: float = 0.0) -> None:
+        """Called under _stats_lock. Use the same monotonic clock as the sender."""
+        self._stall_events.append({
+            "at_s": end, "stage": stage, "duration_ms": round(elapsed * 1000, 3),
+            "backend": self._capture_method,
+        })
+
+    def _probe_windows_capture(self, comparison: np.ndarray, *, blank: bool) -> Optional[np.ndarray]:
+        """Back off expensive WinRT starts only while capture stays dark."""
+        start = time.perf_counter()
+        if blank and start < self._black_probe_after:
+            return None
+        frame = self._try_windows_capture(comparison)
+        end = time.perf_counter()
+        with self._stats_lock:
+            self._record_event("winrt_recovered" if frame is not None else "winrt_probe", end, end - start)
+        if blank and frame is None:
+            self._black_probe_delay = min(30.0, self._black_probe_delay * 2)
+            self._black_probe_after = end + self._black_probe_delay
+        else:
+            self._reset_black_probe()
+        return frame
+
+    def _reset_black_probe(self) -> None:
+        self._black_probe_after = 0.0
+        self._black_probe_delay = 2.0
+
     def _capture_frame(self) -> Optional[np.ndarray]:
         """Capture a frame using best available method."""
         # Try GPU capture first
@@ -1755,6 +1786,7 @@ class OptimizedScreenSync:
                 self._dxcam_recovery_events_seen = recovery_events
                 self._dxcam_recovery_status_until = time.perf_counter() + 4.0
                 with self._stats_lock:
+                    self._record_event("gpu_recovered", time.perf_counter())
                     self._capture_status = "GPU capture recovered"
             if frame is not None:
                 self._capture_method = "winrt" if getattr(self._gpu_capture, "backend", "dxgi") == "winrt" else "dxcam"
@@ -1781,7 +1813,7 @@ class OptimizedScreenSync:
                             probe_due = (cpu_bright or not self._frames_processed
                                          or now - self._gpu_black_since >= _BLACK_CAPTURE_WARNING_SECONDS)
                             if probe_due and getattr(self._gpu_capture, "backend", "dxgi") != "winrt":
-                                alternative = self._try_windows_capture(comparison)
+                                alternative = self._probe_windows_capture(comparison, blank=not cpu_bright)
                                 if alternative is not None:
                                     return alternative
                             if cpu_bright:
@@ -1796,6 +1828,8 @@ class OptimizedScreenSync:
                                     self._capture_status = f"MSS fallback ({self._gpu_fallback_reason})"
                                 return comparison
                 else:
+                    if self._gpu_black_since is not None:
+                        self._reset_black_probe()
                     self._gpu_black_since = None
                 return frame
 
@@ -1804,7 +1838,7 @@ class OptimizedScreenSync:
             now = time.perf_counter()
             if self._gpu_capture is None and should_use_gpu_capture(self.config) and now >= self._gpu_probe_after:
                 self._gpu_probe_after = now + 2.0
-                alternative = self._try_windows_capture(frame)
+                alternative = self._probe_windows_capture(frame, blank=bool(np.max(frame) < 8))
                 if alternative is not None:
                     return alternative
             self._capture_method = "mss"
@@ -2299,6 +2333,13 @@ class OptimizedScreenSync:
                 # Capture frame
                 image = self._capture_frame()
                 capture_end = time.perf_counter()
+                # Include slow blank/confirmation frames, which skip the send path.
+                captured = capture_end - frame_start
+                if captured >= 0.050 or captured > self._max_capture_time:
+                    with self._stats_lock:
+                        self._max_capture_time = max(self._max_capture_time, captured)
+                        if captured >= 0.050:
+                            self._record_event("capture", capture_end, captured)
                 # Do this before cropping or normalizing. A subtitle or toolbar
                 # alone can otherwise become a full-intensity ambient colour.
                 blank = image is None or _blank_projection(image)
@@ -2331,10 +2372,8 @@ class OptimizedScreenSync:
                     else:
                         with self._stats_lock:
                             self._capture_status = "Lights held · blank picture or overlay only"
-                        # A held frame has no output to rate-limit. Look for the
-                        # first usable frame early, but still require the normal
-                        # second sample below before sending anything.
-                        self._idle_frame = True
+                        # Keep normal pacing on both sides of confirmation.
+                        # Idle replay polling would admit shorter flashes over black.
                         self._wait_for_next_frame(capture_end - frame_start, 1.0 / self._current_fps)
                     continue
                 if held:
@@ -2558,7 +2597,8 @@ class OptimizedScreenSync:
                 if image is not None and capture_end is not None:
                     self._capture_times.append(capture_end - frame_start)
                     self._processing_times.append(max(0.0, frame_time - (capture_end - frame_start)))
-                    self._max_capture_time = max(self._max_capture_time, self._capture_times[-1])
+                    if self._processing_times[-1] >= 0.050:
+                        self._record_event("processing", frame_start + frame_time, self._processing_times[-1])
                     self._max_processing_time = max(self._max_processing_time, self._processing_times[-1])
             
             target_frame_time = 1.0 / self._current_fps
@@ -2583,9 +2623,11 @@ class OptimizedScreenSync:
             # Polling and scheduler stalls fall outside capture/processing
             # timing. Measure only time beyond the intentional FPS wait.
             overrun = time.perf_counter() - started - max(0.0, target_frame_time - frame_time)
-            if overrun > self._max_wait_overrun:
+            if overrun >= 0.050 or overrun > self._max_wait_overrun:
                 with self._stats_lock:
-                    self._max_wait_overrun = overrun
+                    self._max_wait_overrun = max(self._max_wait_overrun, overrun)
+                    if overrun >= 0.050:
+                        self._record_event("wait_overrun", time.perf_counter(), overrun)
 
     def _wait_for_next_frame_inner(self, frame_time: float, target_frame_time: float) -> None:
         """Sleep until the next scheduled frame, waking early for a new scene.
@@ -2619,9 +2661,11 @@ class OptimizedScreenSync:
             poll_started = time.perf_counter()
             change = gpu.poll_change()
             poll_elapsed = time.perf_counter() - poll_started
-            if poll_elapsed > self._max_poll_time:
+            if poll_elapsed >= 0.050 or poll_elapsed > self._max_poll_time:
                 with self._stats_lock:
-                    self._max_poll_time = poll_elapsed
+                    self._max_poll_time = max(self._max_poll_time, poll_elapsed)
+                    if poll_elapsed >= 0.050:
+                        self._record_event("poll", time.perf_counter(), poll_elapsed)
             if change is None:
                 # WinRT normally waits internally, but a missing frame or
                 # capture exception can also return immediately. Avoid a
@@ -2683,6 +2727,7 @@ class OptimizedScreenSync:
                 "processing_time_ms": float(np.mean(processing_times) * 1000) if processing_times else None,
                 "processing_time_p95_ms": float(np.percentile(processing_times, 95) * 1000) if processing_times else None,
                 "timing_samples": len(capture_times),
+                "stall_events": list(self._stall_events),
                 "max_poll_time_ms": self._max_poll_time * 1000,
                 "max_wait_overrun_ms": self._max_wait_overrun * 1000,
                 "max_capture_time_ms": self._max_capture_time * 1000,

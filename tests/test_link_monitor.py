@@ -738,3 +738,47 @@ def test_reply_gap_allows_only_one_extra_read_then_returns_to_single(monkeypatch
     finally:
         monitor.stop()
         fake.close()
+
+
+@pytest.mark.parametrize("late_spare", [False, True])
+def test_timeout_refills_one_slot_without_losing_a_live_spare(monkeypatch, late_spare):
+    from types import SimpleNamespace
+
+    clock = [10.0]
+    writes = []
+
+    class Socket:
+        def send(self, message):
+            writes.append((clock[0], json.loads(message)["id"]))
+
+        def settimeout(self, duration):
+            self.duration = duration
+
+        def recv(self, size):
+            if len(writes) == 3 and late_spare:
+                clock[0] += .009
+                monitor._stop_event.set()
+                return b'{"id":2,"result":{"state":false}}'
+            if len(writes) == 4:
+                monitor._stop_event.set()
+            clock[0] += self.duration
+            raise TimeoutError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monkeypatch.setattr(udp, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    monkeypatch.setattr(udp, "FramePacer", lambda: SimpleNamespace(sleep=lambda _: None, close=lambda: None))
+    monitor = udp.BulbLinkMonitor("synthetic")
+    monitor.expect(b"off", udp.expected_pilot_state((0, 0, 0, 0)))
+    monkeypatch.setattr(monitor, "_connect", Socket)
+    monitor._run()
+    assert [v[0] for v in writes[:3]] == pytest.approx([10, 10.04, 10.30])
+    assert monitor.stats["link_events"][0] == {"stage": "timeout", "at_s": 10.3, "duration_ms": 300}
+    if late_spare:
+        assert monitor.stats["replies"] == 1
+        assert monitor.stats["link_events"][-1]["stage"] == "reply_gap"
+    else:
+        # No rolling replacements on a silent link.
+        assert writes[3][0] == pytest.approx(10.60)
