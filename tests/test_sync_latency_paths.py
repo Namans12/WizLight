@@ -210,7 +210,7 @@ def test_poll_change_reports_new_frames_and_grab_serves_them_without_recapturing
             self.frames = [red, None, blue]
             self.calls = 0
 
-        def grab(self):
+        def grab(self, *, new_frame_only=True, copy=True):
             self.calls += 1
             return self.frames.pop(0) if self.frames else None
 
@@ -353,7 +353,7 @@ def test_poll_conversion_error_is_contained_and_recorded():
     frame = np.zeros((64, 64, 4), dtype=np.uint8)
 
     class Camera:
-        def grab(self):
+        def grab(self, *, new_frame_only=True, copy=True):
             return frame
 
     capture = GPUCaptureManager()
@@ -365,6 +365,27 @@ def test_poll_conversion_error_is_contained_and_recorded():
     capture._to_rgb = explode
     assert capture.poll_change() is None
     assert "bad frame" in capture._last_error
+
+
+def test_dxgi_grab_and_poll_keep_owned_pixels_when_driver_reuses_bgra_buffer():
+    raw = np.empty((60, 80, 4), dtype=np.uint8)
+
+    class Camera:
+        def grab(self, *, new_frame_only=True, copy=True):
+            assert new_frame_only and not copy
+            return raw
+
+    capture = GPUCaptureManager()
+    capture._camera = Camera()
+    raw[:] = (72, 65, 162, 255)
+    rose = capture.grab()
+    raw[:] = (227, 47, 16, 255)
+    assert capture.poll_change() >= sync_module._EARLY_WAKE_CHANGE
+    raw.fill(0)
+    blue = capture.grab()
+    assert tuple(rose[0, 0]) == (162, 65, 72)
+    assert tuple(blue[0, 0]) == (16, 47, 227)
+    assert sync_module._blank_projection(capture.grab())
 
 
 def test_wait_survives_a_raising_poll_and_sleeps_the_remaining_time():

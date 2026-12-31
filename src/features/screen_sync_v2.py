@@ -1012,7 +1012,7 @@ class GPUCaptureManager:
                 if self._winrt_frame_unchanged(camera):
                     return None
             else:
-                frame = camera.grab()
+                frame = camera.grab(copy=False)
         except Exception:
             # grab() owns error accounting; an idle poll must not double-count.
             return None
@@ -1088,7 +1088,7 @@ class GPUCaptureManager:
                     return False
                 # Prime the cache so the first static-screen grab has pixels —
                 # and verify grabbing actually works in this environment.
-                probe = self._camera.grab(new_frame_only=False) if self.backend == "winrt" else self._camera.grab()
+                probe = self._camera.grab(new_frame_only=self.backend != "winrt", copy=False)
                 if probe is not None:
                     self._serve(self._to_rgb(probe))
                 return True
@@ -1136,10 +1136,9 @@ class GPUCaptureManager:
             # copy=False skips a full-resolution copy (~37 MB at 4K); _to_rgb
             # below produces our own downscaled array before the next grab
             # can reuse dxcam's buffer.
-            if self.backend == "winrt":
-                frame = self._camera.grab(new_frame_only=False, copy=False)
-            else:
-                frame = self._camera.grab()
+            # DXGI can reuse its staging buffer too. Keep its new-frame-only
+            # contract so static screens still take the cached RGB fast path.
+            frame = self._camera.grab(new_frame_only=self.backend != "winrt", copy=False)
         except Exception as exc:
             self._consecutive_errors += 1
             self._last_error = str(exc)
@@ -1593,6 +1592,10 @@ class OptimizedScreenSync:
         self._prev_observed_targets: dict[str, tuple[int, int, int]] = {}
         self._jump_snaps = 0
         self._early_wakes = 0
+        self._max_poll_time = 0.0
+        self._max_wait_overrun = 0.0
+        self._max_capture_time = 0.0
+        self._max_processing_time = 0.0
 
         # Optimization components
         self._gpu_capture: Optional[GPUCaptureManager] = None
@@ -1678,6 +1681,10 @@ class OptimizedScreenSync:
             self._prev_observed_targets = {}
             self._jump_snaps = 0
             self._early_wakes = 0
+            self._max_poll_time = 0.0
+            self._max_wait_overrun = 0.0
+            self._max_capture_time = 0.0
+            self._max_processing_time = 0.0
             self._capture_status = "OK"
             self._dxcam_recovery_events_seen, _ = _dxcam_recovery_state()
             self._dxcam_recovery_status_until = 0.0
@@ -2324,6 +2331,10 @@ class OptimizedScreenSync:
                     else:
                         with self._stats_lock:
                             self._capture_status = "Lights held · blank picture or overlay only"
+                        # A held frame has no output to rate-limit. Look for the
+                        # first usable frame early, but still require the normal
+                        # second sample below before sending anything.
+                        self._idle_frame = True
                         self._wait_for_next_frame(capture_end - frame_start, 1.0 / self._current_fps)
                     continue
                 if held:
@@ -2547,6 +2558,8 @@ class OptimizedScreenSync:
                 if image is not None and capture_end is not None:
                     self._capture_times.append(capture_end - frame_start)
                     self._processing_times.append(max(0.0, frame_time - (capture_end - frame_start)))
+                    self._max_capture_time = max(self._max_capture_time, self._capture_times[-1])
+                    self._max_processing_time = max(self._max_processing_time, self._processing_times[-1])
             
             target_frame_time = 1.0 / self._current_fps
             if frame_time < target_frame_time:
@@ -2566,6 +2579,13 @@ class OptimizedScreenSync:
                     self._frame_pacer.sleep(left)
                 except Exception:
                     time.sleep(left)
+        finally:
+            # Polling and scheduler stalls fall outside capture/processing
+            # timing. Measure only time beyond the intentional FPS wait.
+            overrun = time.perf_counter() - started - max(0.0, target_frame_time - frame_time)
+            if overrun > self._max_wait_overrun:
+                with self._stats_lock:
+                    self._max_wait_overrun = overrun
 
     def _wait_for_next_frame_inner(self, frame_time: float, target_frame_time: float) -> None:
         """Sleep until the next scheduled frame, waking early for a new scene.
@@ -2598,11 +2618,14 @@ class OptimizedScreenSync:
                 return
             poll_started = time.perf_counter()
             change = gpu.poll_change()
+            poll_elapsed = time.perf_counter() - poll_started
+            if poll_elapsed > self._max_poll_time:
+                with self._stats_lock:
+                    self._max_poll_time = poll_elapsed
             if change is None:
                 # WinRT normally waits internally, but a missing frame or
                 # capture exception can also return immediately. Avoid a
                 # busy loop then; do not add delay after a blocking poll.
-                poll_elapsed = time.perf_counter() - poll_started
                 idle = min(poll_interval - poll_elapsed,
                            deadline - time.perf_counter())
                 if idle > 0:
@@ -2660,6 +2683,10 @@ class OptimizedScreenSync:
                 "processing_time_ms": float(np.mean(processing_times) * 1000) if processing_times else None,
                 "processing_time_p95_ms": float(np.percentile(processing_times, 95) * 1000) if processing_times else None,
                 "timing_samples": len(capture_times),
+                "max_poll_time_ms": self._max_poll_time * 1000,
+                "max_wait_overrun_ms": self._max_wait_overrun * 1000,
+                "max_capture_time_ms": self._max_capture_time * 1000,
+                "max_processing_time_ms": self._max_processing_time * 1000,
                 "motion_score": self._motion_score,
                 "motionScore": self._motion_score,
                 "smoothing_factor": self._smoothing_factor,

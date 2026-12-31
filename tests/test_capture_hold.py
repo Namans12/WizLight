@@ -71,3 +71,26 @@ def test_live_tuning_on_static_frames_respects_blank_hold(monkeypatch):
     assert updates[0][0] != updates[1][0]
     assert engine.config.monitor == 1
     assert engine.config.smoothing == .05
+
+
+def test_hold_polls_early_but_confirmation_keeps_full_guard(monkeypatch):
+    updates = []
+    engine = OptimizedScreenSync(updates.append)
+    blank = np.zeros((90, 160, 3), dtype=np.uint8)
+    green = np.full_like(blank, (10, 200, 20))
+    frames = [blank, green, blank, green, green]
+    waits = []
+
+    def capture():
+        if len(frames) == 1:
+            engine._running = False
+        return frames.pop(0)
+
+    monkeypatch.setattr(engine, "_capture_frame", capture)
+    monkeypatch.setattr(engine, "_wait_for_next_frame",
+                        lambda *_: waits.append((engine._idle_frame, len(updates))))
+    engine._running = True
+    engine._sync_loop_inner()
+    assert waits[:4] == [(True, 0), (False, 0), (True, 0), (False, 0)]
+    assert len(updates) == 1
+    assert updates[0]["all"][1] > 200

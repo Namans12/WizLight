@@ -462,6 +462,75 @@ def test_lost_read_gets_one_early_probe_without_losing_the_original_deadline(mon
     assert not pending
 
 
+def test_resume_waits_for_latest_write_and_hold_cancels_wake(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    monitor = udp.BulbLinkMonitor("synthetic")
+    monitor.invalidate()
+    monitor._wake_event.clear()
+    red = udp.expected_pilot_state((255, 0, 0, 0), 255)
+    blue = udp.expected_pilot_state((0, 0, 255, 0), 255)
+    monitor.expect(b"red", red, defer_wake=True)
+    monitor.expect(b"blue", blue, defer_wake=True)
+    monitor.on_first_write(b"red")
+    assert monitor._idle() and not monitor._wake_event.is_set()
+    monitor.on_first_write(b"blue")
+    assert not monitor._idle() and monitor._wake_event.is_set()
+
+    monitor._last_activity -= udp._LINK_IDLE_PAUSE + 1
+    monitor.expect(b"red", red, defer_wake=True)
+    assert monitor._idle()
+    monitor.invalidate()
+    monitor._wake_event.clear()
+    monitor.on_first_write(b"red")
+    assert monitor._idle() and not monitor._wake_event.is_set()
+
+
+def test_wake_probe_gives_a_lost_first_query_one_spare_only(monkeypatch):
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    clock = [20.0]
+    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
+    monitor = udp.BulbLinkMonitor("synthetic")
+
+    class Silent:
+        def settimeout(self, delay):
+            self.delay = delay
+
+        def recv(self, size):
+            clock[0] += self.delay
+            raise TimeoutError
+
+    monitor.expect(b"blue", udp.expected_pilot_state((0, 0, 255, 0), 255))
+    pending = {1: clock[0]}
+    sock = Silent()
+    assert monitor._await_reply(sock, pending) is None
+    assert clock[0] == pytest.approx(20 + udp._LINK_GAP_WINDOW)
+    pending[2] = clock[0]
+    assert monitor._await_reply(sock, pending) == (None, 20)
+    assert monitor._await_reply(sock, pending)[0] is None
+    assert not pending
+    # A new color during sustained silence must not restart the probe budget.
+    monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
+    sent = clock[0]
+    assert monitor._await_reply(sock, {3: sent}) == (None, sent)
+    assert clock[0] == pytest.approx(sent + udp._LINK_REPLY_TIMEOUT)
+
+
+def test_delayed_first_reply_after_pause_is_counted_without_the_pause(bulb, monkeypatch):
+    monitor = udp.BulbLinkMonitor("127.0.0.1")
+    try:
+        assert _wait(lambda: monitor.stats["replies"] > 3)
+        monitor.invalidate()
+        assert _wait(lambda: monitor._paused)
+        with monitor._lock:
+            monitor._started_at -= 60
+        bulb.silent_until = time.monotonic() + 1.1
+        monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
+        assert _wait(lambda: monitor.stats["reply_gaps_over_1s"] == 1, timeout=3)
+        assert 1000 <= monitor.stats["max_reply_gap_ms"] < 3000
+    finally:
+        monitor.stop()
+
+
 def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
     monitor = udp.BulbLinkMonitor("synthetic")
@@ -515,6 +584,37 @@ def test_only_matching_status_renews_confirmation(monkeypatch):
     assert monitor.shows(b"red")
     assert not udp.pilot_state_matches({"state": True, "r": 255}, monitor._expected.state)
     assert not udp.pilot_state_matches({**match, "dimming": 100.9}, monitor._expected.state)
+
+
+def test_paused_reader_waits_for_socket_attempt_and_recovers_from_write_failure(bulb, monkeypatch):
+    ip = "127.0.0.1"
+    pool = udp.FastBulbSenderPool(prewarm_ips=[ip], keep_awake=True)
+    entered, release = threading.Event(), threading.Event()
+    original = pool._senders[ip]._send_raw
+
+    def fail_first(packet):
+        if entered.is_set():
+            return original(packet)
+        entered.set()
+        release.wait(2)
+        return False
+
+    try:
+        pool.invalidate()
+        assert _wait(lambda: pool._monitors[ip]._paused)
+        reads = pool.link_stats[0]["queries"]
+        monkeypatch.setattr(pool._senders[ip], "_send_raw", fail_first)
+        pool.send_payload_map({ip: (0, 0, 255, 0)}, 128)
+        assert entered.wait(1)
+        assert pool._monitors[ip]._idle()
+        assert pool.link_stats[0]["queries"] == reads
+        release.set()
+        assert _wait(lambda: pool.link_stats[0]["state_confirmed"])
+        assert pool.stats[0]["send_errors"] == 1
+        assert bulb.state["b"] == 255
+    finally:
+        release.set()
+        pool.close()
 
 
 def test_capture_hold_pauses_reads_and_resumes_same_color(bulb):

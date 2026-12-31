@@ -541,7 +541,7 @@ def test_gpu_failure_never_replays_cached_pixels_and_releases_after_three_errors
     class Camera:
         released = False
 
-        def grab(self):
+        def grab(self, *, new_frame_only=True, copy=True):
             raise OSError("acquisition failed")
 
         def release(self):

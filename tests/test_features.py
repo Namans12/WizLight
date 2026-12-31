@@ -619,7 +619,7 @@ def test_motion_detector_does_not_call_color_preserving_pan_a_cut():
 
 def test_gpu_capture_manager_preserves_dxcam_rgb_channel_order():
     class FakeCamera:
-        def grab(self):
+        def grab(self, *, new_frame_only=True, copy=True):
             frame = np.zeros((2, 2, 3), dtype=np.uint8)
             frame[:, :, 0] = 255
             return frame
@@ -642,7 +642,7 @@ def test_gpu_capture_manager_serves_cached_frame_on_static_screen():
         def __init__(self):
             self.calls = 0
 
-        def grab(self):
+        def grab(self, *, new_frame_only=True, copy=True):
             self.calls += 1
             if self.calls == 1:
                 frame = np.zeros((2, 2, 3), dtype=np.uint8)

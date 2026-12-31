@@ -259,6 +259,7 @@ class BulbUDPSocket:
         self._confirmed_packet: bytes | None = None
         # Set by the pool when a BulbLinkMonitor holds this bulb awake.
         self.burst_size: Optional[Callable[[], int]] = None
+        self.on_first_write: Optional[Callable[[bytes], None]] = None
         self.linked = False
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"WiZFastUDP-{ip}")
         self._thread.start()
@@ -437,6 +438,10 @@ class BulbUDPSocket:
                             # copies must not delay the next scene cut.
                             self._last_send_at = time.perf_counter()
                         success = self._send_raw(packet)
+                        if not attempt and self.on_first_write is not None:
+                            # Wake the reader after the first socket attempt.
+                            # It must run even on failure to drive recovery.
+                            self.on_first_write(packet)
                         if success:
                             self._datagrams_sent += 1
                             self._last_error = None
@@ -565,20 +570,36 @@ class BulbLinkMonitor:
         self._rssi: Optional[int] = None
         self._paused = False
         self._held = False
+        self._awaiting_write = False
         self._last_error: Optional[str] = None
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"WiZLink-{ip}")
         self._thread.start()
 
-    def expect(self, packet: bytes, state: tuple) -> None:
+    def expect(self, packet: bytes, state: tuple, *, defer_wake: bool = False) -> None:
         """Register the update the sender is about to deliver."""
         now = time.perf_counter()
         with self._lock:
             current = self._expected
             if current is None or current.packet != packet:
+                # A getPilot racing ahead of setPilot after a pause can spend
+                # an entire Wi-Fi wake cycle reporting the previous color.
+                self._awaiting_write = defer_wake and self._idle()
                 self._last_activity = now
                 self._expected = _Expectation(packet, state, now)
                 self._held = False
                 self._updates += 1
+            if self._awaiting_write:
+                return
+        self._wake_event.set()
+
+    def on_first_write(self, packet: bytes) -> None:
+        """Only the latest update may resume a paused status chain."""
+        if not self._awaiting_write:
+            return
+        with self._lock:
+            if self._expected is None or self._expected.packet != packet:
+                return
+            self._awaiting_write = False
         self._wake_event.set()
 
     def invalidate(self) -> None:
@@ -586,11 +607,13 @@ class BulbLinkMonitor:
         with self._lock:
             self._expected = None
             self._held = True
+            self._awaiting_write = False
             self._last_reply_at = 0.0
         self._wake_event.set()
 
     def _idle(self) -> bool:
-        return self._held or time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE
+        return (self._held or self._awaiting_write
+                or time.perf_counter() - self._last_activity > _LINK_IDLE_PAUSE)
 
     def _fresh_match_locked(self, now: float) -> bool:
         expected = self._expected
@@ -634,9 +657,14 @@ class BulbLinkMonitor:
         sent = pending[oldest]
         # A single dropped read should not stall a responsive link for
         # 300 ms. Keep the original ID valid and its full timeout intact.
-        # Do not probe on startup, after silence, or with two reads pending.
-        probe = (len(pending) == 1 and self._last_reply_at > 0
-                 and sent - self._last_reply_at < _LINK_HOT_WINDOW
+        # The first read after an idle pause has no recent reply. Give a
+        # newly queued color one spare read too, without keeping the link
+        # awake while paused or repeating the probe throughout an outage.
+        hot = self._last_reply_at > 0 and sent - self._last_reply_at < _LINK_HOT_WINDOW
+        waking = (not self._last_reply_at and self._expected is not None
+                  and self._started_at <= sent < self._started_at + _LINK_GAP_WINDOW)
+        probe = (len(pending) == 1 and (hot or waking)
+                 and time.perf_counter() < sent + _LINK_GAP_WINDOW
                  and _LINK_GAP_WINDOW < _LINK_REPLY_TIMEOUT)
         deadline = sent + (_LINK_GAP_WINDOW if probe else _LINK_REPLY_TIMEOUT)
         while not self._stop_event.is_set():
@@ -700,6 +728,7 @@ class BulbLinkMonitor:
                     with self._lock:
                         # Silence is measured from the resume, not the pause.
                         self._started_at = time.perf_counter()
+                        self._outage_resends = 0
                         self._paused = False
                 try:
                     if sock is None:
@@ -712,7 +741,7 @@ class BulbLinkMonitor:
                             pacer.sleep(last_query + _LINK_OVERLAP_INTERVAL - time.perf_counter())
                         if self._stop_event.is_set():
                             return
-                        if self._held:
+                        if self._held or self._awaiting_write:
                             break
                         sequence = sequence % 1_000_000 + 1
                         last_query = pending[sequence] = time.perf_counter()
@@ -723,7 +752,7 @@ class BulbLinkMonitor:
                             self._socket_resets += 1
                             overlap_until = 0.0
                             break
-                    if not pending or self._held:
+                    if not pending or self._held or self._awaiting_write:
                         continue
                     response = self._await_reply(sock, pending)
                     if response is None:
@@ -752,6 +781,10 @@ class BulbLinkMonitor:
                 resend_action = None
                 resend_packet = b""
                 with self._lock:
+                    if self._held or self._awaiting_write:
+                        # A read in flight when capture went blank must not
+                        # re-arm the link or schedule old-color recovery.
+                        continue
                     if result is None:
                         overlap_until = 0.0
                         self._timeouts += 1
@@ -771,10 +804,11 @@ class BulbLinkMonitor:
                         if now - (self._last_reply_at or sent_at) >= _LINK_GAP_WINDOW:
                             overlap_until = now + _LINK_OVERLAP_DURATION
                             self._awake_since = now
-                        if self._last_reply_at:
-                            gap = now - self._last_reply_at
-                            self._longest_reply_gap = max(self._longest_reply_gap, gap)
-                            self._reply_gaps += int(gap >= 1.0)
+                        # Include timeouts before the first reply on wake.
+                        # The intentional pause itself is outside this window.
+                        gap = now - (self._last_reply_at or self._started_at)
+                        self._longest_reply_gap = max(self._longest_reply_gap, gap)
+                        self._reply_gaps += int(gap >= 1.0)
                         self._last_reply_at = now
                         self._last_error = None
                         self._rtts.append((now - sent_at) * 1000.0)
@@ -946,6 +980,7 @@ class FastBulbSenderPool:
                         confirmed=sender.mark_confirmed,
                     )
                     sender.burst_size = monitor.burst_size
+                    sender.on_first_write = monitor.on_first_write
                     sender.linked = True
                     self._monitors[ip] = monitor
             return sender
@@ -975,7 +1010,7 @@ class FastBulbSenderPool:
                     continue
                 # Register first: the monitor may only re-send what the
                 # sender still considers the latest update.
-                monitor.expect(packet, expected_pilot_state(payload, level))
+                monitor.expect(packet, expected_pilot_state(payload, level), defer_wake=True)
             sender.send(packet)
 
     def close(self) -> None:
