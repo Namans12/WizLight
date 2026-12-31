@@ -104,7 +104,7 @@ def test_stale_reply_does_not_suppress_the_sender_burst(monkeypatch):
     monitor._last_reply_at = 1.0 - .005
     assert monitor.burst_size() == 1
     monitor._last_reply_at = 1.0 - .080
-    assert monitor.burst_size() == udp._BURST_REPEATS
+    assert monitor.burst_size() == 2  # the access point holds these; more only delay the wake-up
     monitor._last_reply_at = 0.0
     assert monitor.burst_size() == udp._BURST_REPEATS
 
@@ -484,59 +484,71 @@ def test_window_drops_reordered_and_unknown_replies_across_id_wrap(monkeypatch):
     assert monitor._await_reply(Replies(), pending)[0] == {"seq": 2}
 
 
-def test_gap_recovery_spends_one_retry_only_for_an_outstanding_update(monkeypatch):
+def test_waking_bulb_gets_time_for_held_copies_before_a_resend(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
-    monitor = udp.BulbLinkMonitor("synthetic", resend=lambda packet: True)
+    retries = []
+    monitor = udp.BulbLinkMonitor("synthetic", resend=retries.append)
     monitor.expect(b"blue", udp.expected_pilot_state((0, 0, 255, 0), 255))
     start = monitor._expected.created_at
-    monitor._last_reply_at = start - .045
-    with monitor._lock:
-        assert monitor._wake_retry_locked(start + .01, start - .04) is None
-        assert monitor._wake_retry_locked(start + .16, start + .03) is None
-        assert monitor._wake_retry_locked(start + .16, start - .04) == b"blue"
-        assert monitor._wake_retry_locked(start + .36, start - .04) is None
-    assert monitor.stats["resends"] == 1
-    assert not monitor.stats["state_confirmed"]
-    monitor.invalidate()
-    assert monitor._expected is None
-    with monitor._lock:
-        assert monitor._wake_retry_locked(start + .56, start - .04) is None
+    wrong = {"state": True, "r": 255, "dimming": 100}
+    monitor._awake_since = start + .200
+    monitor._check(wrong, start + .210, sent_at=start + .201)
+    monitor._check(wrong, start + .230, sent_at=start + .211)
+    assert not retries
+    # Both held copies really were lost: recover on the next report.
+    monitor._check(wrong, start + .236, sent_at=start + .231)
+    assert retries == [b"blue"]
 
 
-@pytest.mark.parametrize("hold", [False, True])
-def test_waking_link_retries_before_next_query_unless_capture_held(monkeypatch, hold):
-    """Replay a 210 ms reply gap with a new color queued 45 ms into it."""
-    from unittest.mock import Mock
+def test_silent_spell_sends_few_copies_and_applies_the_colour_on_wake(bulb):
+    pool = udp.FastBulbSenderPool(max_send_hz=1000, prewarm_ips=["127.0.0.1"], keep_awake=True)
+    try:
+        assert _wait(lambda: pool.link_stats[0]["replies"] > 3)
+        bulb.silent_until = time.monotonic() + .25
+        time.sleep(.06)
+        pool.send_payload_map({"127.0.0.1": (255, 0, 0, 0)}, 255)
+        assert _wait(lambda: pool.link_stats[0]["confirmed"] == 1)
+        time.sleep(.5)
+        assert bulb.set_pilots_seen <= 3  # two at once and one timed fallback
+    finally:
+        pool.close()
 
+
+def test_refresh_is_skipped_only_while_the_bulb_reports_the_colour(bulb, monkeypatch):
+    pool = udp.FastBulbSenderPool(max_send_hz=1000, prewarm_ips=["127.0.0.1"], keep_awake=True)
+    red = {"127.0.0.1": (255, 0, 0, 0)}
+    try:
+        assert _wait(lambda: pool.link_stats[0]["replies"] > 3)
+        pool.send_payload_map(red, 128)
+        assert _wait(lambda: pool.link_stats[0]["state_confirmed"])
+        time.sleep(.05)
+        seen = bulb.set_pilots_seen
+        for _ in range(3):
+            pool.send_payload_map(red, 128)
+        time.sleep(.05)
+        assert bulb.set_pilots_seen == seen
+        # After a capture hold, or once reports stop, the refresh goes out.
+        pool.invalidate()
+        pool.send_payload_map(red, 128)
+        assert _wait(lambda: bulb.set_pilots_seen == seen + 1)
+        assert _wait(lambda: pool.link_stats[0]["state_confirmed"])
+        monkeypatch.setattr(udp, "_REFRESH_SKIP_AGE", 0)
+        pool.send_payload_map(red, 128)
+        assert _wait(lambda: bulb.set_pilots_seen == seen + 2)
+    finally:
+        pool.close()
+
+
+def test_refreshing_a_still_picture_does_not_keep_the_chain_running(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
-    clock = [1.0]
-    monkeypatch.setattr(udp.time, "perf_counter", lambda: clock[0])
-    writes = []
-    monitor = udp.BulbLinkMonitor("synthetic", resend=writes.append)
-    monkeypatch.setattr(monitor, "_connect", Mock())
-    monitor._last_reply_at = clock[0]
-
-    def reply(sock, pending):
-        sent = pending.pop(next(iter(pending)))
-        clock[0] += .045
-        monitor.expect(b"red", udp.expected_pilot_state((255, 0, 0, 0), 255))
-        if hold:
-            monitor.invalidate()
-        clock[0] += .165
-        return {"state": True, "b": 255}, sent
-
-    check = monitor._check
-
-    def check_once(*args):
-        check(*args)
-        # Stop after processing this read, before issuing another getPilot.
-        monitor._stop_event.set()
-
-    monkeypatch.setattr(monitor, "_await_reply", reply)
-    monkeypatch.setattr(monitor, "_check", check_once)
-    monitor._run()
-    assert writes == ([] if hold else [b"red"])
-    assert not monitor.stats["state_confirmed"]
+    monitor = udp.BulbLinkMonitor("synthetic")
+    state = udp.expected_pilot_state((255, 0, 0, 0), 255)
+    monitor.expect(b"red", state)
+    monitor._last_activity = 5.0
+    monitor.expect(b"red", state)
+    assert monitor._last_activity == 5.0
+    monitor.expect(b"blue", state)
+    assert monitor._last_activity > 5.0
 
 
 def test_delayed_snapshot_does_not_confirm_or_retry_new_update(monkeypatch):

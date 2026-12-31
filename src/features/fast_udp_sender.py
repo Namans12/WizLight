@@ -33,6 +33,11 @@ _BURST_GAP = 0.003
 # The earlier retry is an additional recovery opportunity; the later retry
 # still covers longer loss bursts. Each adds one datagram per settled change.
 _SETTLED_RETRY_DELAYS = (0.06, 0.15, 0.45)
+# With a link monitor the bulb's own reports decide when a copy is needed. In
+# 107 logged changes sent into a silent spell the access point had kept the
+# first copy, and each further copy only took the waking bulb about 5 ms more
+# to work through. Keep one timed copy in case the monitor itself is stuck.
+_LINKED_RETRY_DELAYS = (0.15,)
 
 _FMT_5 = (
     b'{"method":"setPilot","params":{"state":%s,'
@@ -69,8 +74,10 @@ _LINK_OVERLAP_INTERVAL = 0.0055
 _LINK_OVERLAP_DURATION = 10.0
 _LINK_FAST_RTT_MS = 25.0
 # Stop the chain when nothing has been sent for this long (paused video); the
-# next colour update restarts it.
-_LINK_IDLE_PAUSE = 120.0
+# next colour change restarts it. Refreshes of an unchanged picture do not count.
+_LINK_IDLE_PAUSE = 60.0
+# A refresh of a colour the bulb reported within this long adds nothing.
+_REFRESH_SKIP_AGE = 0.5
 # Re-send an update the bulb does not report showing, at most this many times.
 _CONFIRM_RESEND_AFTER = 0.035
 _CONFIRM_MAX_RESENDS = 4
@@ -250,6 +257,7 @@ class BulbUDPSocket:
         self._confirmed_packet: bytes | None = None
         # Set by the pool when a BulbLinkMonitor holds this bulb awake.
         self.burst_size: Optional[Callable[[], int]] = None
+        self.linked = False
         self._thread = threading.Thread(target=self._run, daemon=True, name=f"WiZFastUDP-{ip}")
         self._thread.start()
 
@@ -379,7 +387,7 @@ class BulbUDPSocket:
                     # retries stay scheduled as the fallback.
                     with self._state_lock:
                         if self._running and item[1] == self._latest_packet and self._queue.empty():
-                            # A scheduled copy and a radio wake can coincide.
+                            # A scheduled copy and a link resend can coincide.
                             # Merge only adjacent retries of the same update.
                             now = time.perf_counter()
                             if last_blind_retry is not None and now - last_blind_retry < _BURST_GAP:
@@ -446,7 +454,8 @@ class BulbUDPSocket:
                     # failed one should not wait for the 1.5 s scene refresh.
                     if changed or not sent_any:
                         retry_packet = packet
-                        retry_deadlines = [self._last_send_at + delay for delay in _SETTLED_RETRY_DELAYS]
+                        delays = _LINKED_RETRY_DELAYS if self.linked else _SETTLED_RETRY_DELAYS
+                        retry_deadlines = [self._last_send_at + delay for delay in delays]
                         retry_group_counted = sent_any
         finally:
             pacer.close()
@@ -530,6 +539,7 @@ class BulbLinkMonitor:
         self._expected: Optional[_Expectation] = None
         self._last_activity = time.perf_counter()
         self._last_reply_at = 0.0
+        self._awake_since = 0.0
         self._started_at = time.perf_counter()
         self._socket_resets = 0
         self._reconnects = 0
@@ -559,9 +569,9 @@ class BulbLinkMonitor:
         """Register the update the sender is about to deliver."""
         now = time.perf_counter()
         with self._lock:
-            self._last_activity = now
             current = self._expected
             if current is None or current.packet != packet:
+                self._last_activity = now
                 self._expected = _Expectation(packet, state, now)
                 self._updates += 1
         self._wake_event.set()
@@ -571,31 +581,19 @@ class BulbLinkMonitor:
         with self._lock:
             self._expected = None
 
-    def _wake_retry_locked(self, now: float, sent_at: float) -> Optional[bytes]:
-        """Use the first radio wake window after a gap, once per update.
-
-        A read started before the change cannot confirm it. Its arrival
-        still tells us the radio is awake. Spend one existing insurance
-        retry now, without waiting for another round trip or interpreting
-        stale color channels. The sender checks freshness again on write.
-        """
-        expected = self._expected
-        if (self._resend is None or expected is None or expected.confirmed
-                or expected.resends or sent_at >= expected.created_at
-                or not self._last_reply_at or now - self._last_reply_at < _LINK_GAP_WINDOW
-                or now - expected.last_attempt_at < _CONFIRM_RESEND_AFTER):
-            return None
-        expected.last_attempt_at = now
-        expected.resends += 1
-        self._resends += 1
-        return expected.packet
+    def shows(self, packet: bytes) -> bool:
+        """Whether the bulb has just reported showing exactly this update."""
+        with self._lock:
+            expected = self._expected
+            return (expected is not None and expected.packet == packet and expected.confirmed
+                    and expected.mismatch_since is None and not self._paused
+                    and time.perf_counter() - self._last_reply_at < _REFRESH_SKIP_AGE)
 
     def burst_size(self) -> int:
-        """Use one insurance copy for a late reply, a full burst for a gap."""
-        age = time.perf_counter() - self._last_reply_at
-        if not self._last_reply_at or age >= _LINK_GAP_WINDOW:
+        """One copy on a responsive link, one spare otherwise, a full burst before any reply."""
+        if not self._last_reply_at:
             return _BURST_REPEATS
-        return 1 if age < _LINK_HOT_WINDOW else 2
+        return 1 if time.perf_counter() - self._last_reply_at < _LINK_HOT_WINDOW else 2
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -749,13 +747,9 @@ class BulbLinkMonitor:
                     else:
                         self._outage_resends = 0
                         self._replies += 1
-                        if isinstance(result.get("state"), bool):
-                            retry = self._wake_retry_locked(now, sent_at)
-                            if retry is not None:
-                                resend_action = self._resend
-                                resend_packet = retry
                         if now - (self._last_reply_at or sent_at) >= _LINK_GAP_WINDOW:
                             overlap_until = now + _LINK_OVERLAP_DURATION
+                            self._awake_since = now
                         if self._last_reply_at:
                             gap = now - self._last_reply_at
                             self._longest_reply_gap = max(self._longest_reply_gap, gap)
@@ -827,8 +821,10 @@ class BulbLinkMonitor:
                 if (expected.resends >= _CONFIRM_MAX_RESENDS
                         and now - expected.last_attempt_at >= _CONFIRM_RETRY_COOLDOWN):
                     expected.resends = 0
+                # A bulb that just woke is still working through the copies
+                # the access point held for it. Give those the usual time.
                 if (expected.resends < _CONFIRM_MAX_RESENDS
-                        and now - expected.last_attempt_at >= _CONFIRM_RESEND_AFTER):
+                        and now - max(expected.last_attempt_at, self._awake_since) >= _CONFIRM_RESEND_AFTER):
                     expected.resends += 1
                     expected.last_attempt_at = now
                     self._resends += 1
@@ -925,6 +921,7 @@ class FastBulbSenderPool:
                         confirmed=sender.mark_confirmed,
                     )
                     sender.burst_size = monitor.burst_size
+                    sender.linked = True
                     self._monitors[ip] = monitor
             return sender
 
@@ -949,6 +946,8 @@ class FastBulbSenderPool:
             packet = encode_set_pilot_payload(payload, level)
             monitor = self._monitors.get(ip)
             if monitor is not None:
+                if monitor.shows(packet):
+                    continue
                 # Register first: the monitor may only re-send what the
                 # sender still considers the latest update.
                 monitor.expect(packet, expected_pilot_state(payload, level))
