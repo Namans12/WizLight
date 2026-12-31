@@ -91,7 +91,7 @@ class ScreenSyncConfig:
     ignore_letterbox: bool = True
     edge_weight: float = 1.5
     color_boost: float = 1.14
-    min_brightness: int = 20
+    min_brightness: int = 0
     min_color_delta: int = 6
     bulb_layout: dict[str, str] = field(default_factory=dict)
     

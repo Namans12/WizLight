@@ -98,7 +98,7 @@ void main() {
     final saved = SyncSettings.fromJson(settings.toJson());
     expect(saved.toMethodArgs(bulbs)['minBrightness'], 0);
     expect(saved.toLiveArgs()['minBrightness'], 0);
-    expect(const SyncSettings().minBrightness, 20);
+    expect(const SyncSettings().minBrightness, 0);
   });
 
   test('settings survive a save / load round trip', () {

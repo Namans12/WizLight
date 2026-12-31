@@ -12,7 +12,7 @@ class SyncSettings {
     this.colorBoost = 1.18,
     this.edgeWeight = 1.5,
     this.colorAlgorithm = 'auto',
-    this.minBrightness = 20,
+    this.minBrightness = 0,
     this.minColorDelta = 8,
     this.adaptiveFps = true,
     this.predictiveSmoothing = true,
@@ -172,7 +172,7 @@ class SyncSettings {
               .contains(json['colorAlgorithm'])
           ? json['colorAlgorithm'] as String
           : 'auto',
-      minBrightness: number('minBrightness', 20).toInt().clamp(0, 60),
+      minBrightness: number('minBrightness', 0).toInt().clamp(0, 60),
       minColorDelta: number('minColorDelta', 8).toInt().clamp(2, 48),
       adaptiveFps: flag('adaptiveFps', true),
       predictiveSmoothing: flag('predictiveSmoothing', true),
