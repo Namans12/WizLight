@@ -318,6 +318,8 @@ def _scene_channels(normalized: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 # scene luma below the knee dims the bulb proportionally when brightness-follow
 # is enabled.
 NEUTRAL_SATURATION_THRESHOLD = 0.06
+# Relative tint (saturation / value) at which the gray dimming curve has faded out.
+_GRAY_DIMMING_TINT = 0.30
 _TRUE_BLACK_LUMA = 0.015
 # Power-law brightness curve for follow-mode dimming, spanning the FULL scene
 # value range 0..1 (no early-saturation knee). A prior version normalized by
@@ -365,6 +367,17 @@ def _neutral_strength(avg_saturation: float) -> float:
 
     t = max(0.0, min(1.0, (NEUTRAL_SATURATION_THRESHOLD - avg_saturation) / NEUTRAL_SATURATION_THRESHOLD))
     return t * t * (3.0 - 2.0 * t)
+
+
+def _gray_dimming_weight(avg_saturation: float, avg_value: float) -> float:
+    """How much of the gray dimming curve a scene gets: 1 = gray, 0 = tinted.
+
+    Gray and colored scenes of equal value differ by up to about 35 points of
+    dimming. Judge the tint relative to the scene's own value and blend over
+    a wide range, so faint tints in desaturated film cannot swing the light.
+    """
+    tint = avg_saturation / max(avg_value, 1e-6)
+    return _smoothstep_scalar(1.0 - tint / _GRAY_DIMMING_TINT)
 
 
 def _brightness_factor(avg_value: float, floor: int = 20, neutral: float = 0.0) -> float:
@@ -1299,6 +1312,10 @@ class MotionDetector:
     _CUT_HIST_THRESHOLD = 0.30  # total-variation distance (0..1) that counts as a cut
     _CUT_DIFF_THRESHOLD = 0.10  # instantaneous frame diff required alongside it
     _CUT_COLOR_THRESHOLD = 0.12  # mean absolute RGB change, normalized to 0..1
+    # Below this mean level the two change thresholds shrink with the picture:
+    # a cut between dark shots cannot move pixels by a tenth of full scale.
+    _CUT_FULL_LEVEL = 0.25
+    _CUT_MIN_SCALE = 0.2
 
     def __init__(self, threshold: float = 0.015):
         self._threshold = threshold
@@ -1372,15 +1389,19 @@ class MotionDetector:
 
         # Calculate frame difference
         diff = np.abs(small - self._last_frame).mean() / 255.0
+        level = max(float(small.mean()), float(self._last_frame.mean())) / 255.0
+        scale = max(self._CUT_MIN_SCALE, min(1.0, level / self._CUT_FULL_LEVEL))
+        diff_threshold = self._CUT_DIFF_THRESHOLD * scale
+        color_threshold = self._CUT_COLOR_THRESHOLD * scale
         fallback_color_change = None
         # A fixed-phase motion stride can miss all changed pixels in a fine
         # pattern. Only check the small distributed sample when the main
         # stride sees little change; avoid a second full-frame comparison.
-        if diff <= self._CUT_DIFF_THRESHOLD and self._last_scene_sample is not None:
+        if diff <= diff_threshold and self._last_scene_sample is not None:
             current_sample = scene_sample.astype(np.float32)
             previous_sample = self._last_scene_sample.astype(np.float32)
             sample_diff = float(np.abs(current_sample - previous_sample).mean() / 255.0)
-            if sample_diff > self._CUT_DIFF_THRESHOLD:
+            if sample_diff > diff_threshold:
                 diff = sample_diff
                 fallback_color_change = float(np.abs(
                     current_sample.mean(axis=(0, 1)) - previous_sample.mean(axis=(0, 1))
@@ -1389,7 +1410,7 @@ class MotionDetector:
         # means (rather than pixels) avoids treating a pan of the same colors
         # as a global ambient-color change.
         color_change = 0.0
-        if diff > self._CUT_DIFF_THRESHOLD and hist_tv <= self._CUT_HIST_THRESHOLD:
+        if diff > diff_threshold and hist_tv <= self._CUT_HIST_THRESHOLD:
             # A fixed phase can miss an entire changed pattern (for example,
             # every eighth column), masking a real change in ambient color.
             if fallback_color_change is not None:
@@ -1404,8 +1425,8 @@ class MotionDetector:
         self.last_diff = float(diff)
 
         self.last_scene_cut = (
-            diff > self._CUT_DIFF_THRESHOLD
-            and (hist_tv > self._CUT_HIST_THRESHOLD or color_change > self._CUT_COLOR_THRESHOLD)
+            diff > diff_threshold
+            and (hist_tv > self._CUT_HIST_THRESHOLD or color_change > color_threshold)
         )
 
         return float(np.mean(self._motion_history))
@@ -1870,7 +1891,7 @@ class OptimizedScreenSync:
         adapted = _apply_content_adaptation(enhanced, neutral)
         # Each zone dims with its own part of the picture: a dark left edge
         # must not light as brightly as a bright right edge.
-        return region, adapted, effective_boost, region_value, neutral
+        return region, adapted, effective_boost, region_value, _gray_dimming_weight(region_saturation, region_value)
 
     def _crop_content(self, image: np.ndarray) -> np.ndarray:
         """Letterbox-crop ``image``, re-detecting the bars only when needed.
@@ -1976,13 +1997,13 @@ class OptimizedScreenSync:
         floor = max(0, min(60, int(self.config.min_brightness)))
         floor_frac = floor / 255.0
 
-        def raw_level(value: float, neutral_strength: float) -> float:
+        def raw_level(value: float, gray_weight: float) -> float:
             if follow:
-                value_factor = _brightness_factor(value, floor, neutral_strength)
+                value_factor = _brightness_factor(value, floor, gray_weight)
                 return 255.0 * (floor_frac + (1.0 - floor_frac) * value_factor)
             return float(self.config.sync_brightness)
 
-        raw_brightness = raw_level(avg_value, neutral)
+        raw_brightness = raw_level(avg_value, _gray_dimming_weight(avg_saturation, avg_value))
 
         # A genuinely black frame: in follow mode the bulb turns OFF (payload
         # of zeros encodes state:false in the sender) — but only after the
@@ -2067,9 +2088,9 @@ class OptimizedScreenSync:
             result = zone_memo.get(region)
             if result is None:
                 continue
-            _, color, effective_boost, region_value, region_neutral = result
+            _, color, effective_boost, region_value, region_gray = result
             colors[region] = color
-            region_levels[region] = raw_level(region_value, region_neutral)
+            region_levels[region] = raw_level(region_value, region_gray)
             boosts.append(effective_boost)
         if boosts:
             with self._stats_lock:
@@ -2423,7 +2444,7 @@ class OptimizedScreenSync:
                     with self._stats_lock:
                         last_sent = self._last_sent_colors.get(key)
                         last_sent_at = self._last_color_send_at.get(key)
-                    if last_sent is None or scene_cut or jump or (black_step and last_sent != smoothed):
+                    if last_sent is None or ((scene_cut or jump or black_step) and last_sent != smoothed):
                         delta = float("inf")
                     else:
                         delta = oklab_distance8(smoothed, last_sent) * OKLAB_DELTA_SCALE

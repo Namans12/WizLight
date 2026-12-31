@@ -156,7 +156,7 @@ def test_dark_hue_jump_sends_its_own_brightness_on_the_first_frame(monkeypatch, 
     red = np.full((90, 160, 3), [25, 0, 0], dtype=np.uint8)
     blue = np.full_like(red, [0, 0, 63])
     engine, outputs = _play_frames(monkeypatch, [red, blue, blue], mode)
-    assert engine.debug_snapshot["jump_snaps"] == 1
+    assert engine._cuts_detected + engine._jump_snaps == 1
     assert outputs[1:] == [((0, 0, 255), expected, expected)]
 
 
@@ -558,3 +558,33 @@ def test_legacy_fixed_capture_uses_same_fps_for_gpu_and_cpu():
     settings = ScreenSyncConfig(adaptive_fps=False, fps=48, max_fps=12)
     capture = build_optimized_capture_config(settings, ())
     assert capture.fps == capture.max_fps == 48
+
+
+def test_faint_tint_cannot_swing_scene_brightness(monkeypatch):
+    levels = []
+    for tint in range(0, 61, 4):
+        frame = np.full((90, 160, 3), (160, 160 - tint // 2, 160 - tint), dtype=np.uint8)
+        levels.append(_play_frames(monkeypatch, [frame] * 3)[1][-1][1])
+    # Pure gray and clearly tinted scenes keep their tuned levels.
+    assert (levels[0], levels[-1]) == (95, 185)
+    assert levels == sorted(levels)
+    assert max(b - a for a, b in zip(levels, levels[1:])) <= 20
+
+
+def test_dark_cut_is_detected_but_a_dark_fade_or_pan_is_not():
+    rng = np.random.default_rng(4)
+    shot = rng.integers(0, 40, (90, 160, 3)).astype(np.uint8)
+    other = np.zeros_like(shot)
+    other[:, 40:] = (6, 14, 30)
+    detector = sync_module.MotionDetector()
+    detector.update(shot)
+    detector.update(other)
+    assert detector.last_scene_cut
+    for frames in (
+        [(shot * (1 - i / 30)).astype(np.uint8) for i in range(25)],
+        [np.roll(shot, i, axis=1) for i in range(25)],
+    ):
+        detector.reset()
+        for frame in frames:
+            detector.update(frame)
+            assert not detector.last_scene_cut
