@@ -9,7 +9,7 @@ void main() {
     const bulb = WizBulb(
       ip: '192.168.1.4',
       name: 'Living Room',
-      mac: 'CC4085E2D228',
+      mac: 'A8BB50123456',
       region: 'right',
     );
 
@@ -26,7 +26,7 @@ void main() {
     final desk = WizBulb.fromJson(const {
       'ip': '192.168.1.4',
       'name': 'Desk',
-      'mac': 'CC:40:85:E2:D2:28',
+      'mac': 'A8:BB:50:12:34:56',
     });
     expect(desk.screenSyncEnabled, isTrue);
     const wall = WizBulb(ip: '192.168.1.5', name: 'Wall', mac: 'AABBCCDDEEFF');
@@ -34,7 +34,7 @@ void main() {
       desk.copyWith(screenSyncEnabled: false),
       wall
     ], [
-      const WizBulb(ip: '192.168.1.5', name: 'New 1', mac: 'cc4085e2d228'),
+      const WizBulb(ip: '192.168.1.5', name: 'New 1', mac: 'a8bb50123456'),
       const WizBulb(ip: '192.168.1.4', name: 'New 2', mac: 'aa-bb-cc-dd-ee-ff'),
     ]);
     final restored = WizBulb.decodeList(WizBulb.encodeList(moved));
