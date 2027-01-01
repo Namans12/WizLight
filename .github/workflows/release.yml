@@ -1,4 +1,5 @@
 name: Release
+run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || format('Test build (not a release) - {0}', github.head_ref || github.ref_name) }}
 
 # Tag push (vX.Y.Z)  -> build everything and publish a GitHub Release.
 # workflow_dispatch  -> build only, artifacts are kept for 14 days.
@@ -218,7 +219,7 @@ jobs:
           | Windows installer | `WizLight-<version>-Setup.exe` |
           | Windows portable | `WizLight-<version>-portable.zip` (unzip anywhere, run `WizLight.exe`) |
           | macOS, Apple Silicon | `WizLight-<version>-macOS-arm64.dmg` |
-          | Android | `WizLight-<version>.apk` |
+          | Android phone, tablet and TV | `WizLight-<version>.apk` |
 
           These builds are not code-signed by a paid certificate, so each OS shows a first-run warning.
 

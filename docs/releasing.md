@@ -4,7 +4,7 @@ Releases are built and published by `.github/workflows/release.yml` when you pus
 
 - `WizLight-<version>-Setup.exe` and `WizLight-<version>-portable.zip` (Windows)
 - `WizLight-<version>-macOS-arm64.dmg` (Apple Silicon, ad-hoc signed)
-- `WizLight-<version>.apk` (Android)
+- `WizLight-<version>.apk` (Android phones, tablets and TV, one shared APK)
 - `SHA256SUMS.txt`
 
 ## Cut a release
@@ -28,6 +28,16 @@ Releases are built and published by `.github/workflows/release.yml` when you pus
 
 The workflow fails if the tag does not match `src/__init__.py` (and `wizlight-android/pubspec.yaml`). Tags containing `-rc`, `-beta` or `-alpha` (for example `v1.1.0-rc1`, which releases version `1.1.0`) are marked as pre-releases.
 
+## Update the website downloads
+
+The download buttons come from `site/release.json`. Leave it empty until a complete stable release is public. Then run:
+
+```sh
+python scripts/update_site_release.py
+```
+
+The script accepts only a published stable release with every file present. Download the files and check them against `SHA256SUMS.txt`, then open a PR with the updated manifest. Merging it into `master` deploys the website.
+
 ## Testing the pipeline without publishing
 
 The same workflow runs, build jobs only, on:
@@ -35,11 +45,11 @@ The same workflow runs, build jobs only, on:
 - any pull request that touches `.github/workflows/release.yml`, `packaging/**`, `wizlight-android/android/**`, `wizlight-android/pubspec.yaml` or `requirements*.txt`;
 - **Actions > Release > Run workflow** (`workflow_dispatch`) on any branch.
 
-Artifacts are attached to the run for 14 days. The `publish` job only runs for tag pushes.
+Artifacts are attached to the run for 14 days. They are test builds: never link to them as public downloads. The `publish` job only runs for tag pushes.
 
 ## Android signing secrets
 
-The APK is signed with the debug key unless all four repository secrets exist (Settings > Secrets and variables > Actions). Without them the build still succeeds and prints a warning. The secrets are never exposed to `pull_request` runs, so PR builds are always debug-signed. Android refuses to update an app signed with a different key, so create the real key before the first public release and keep it forever.
+Tagged releases fail unless all four repository secrets exist (Settings > Secrets and variables > Actions). Manual runs use the release key when it is configured and otherwise warn and fall back to the debug key. The secrets are never exposed to `pull_request` runs, so PR builds are always debug-signed. Android refuses to update an app signed with a different key, so create the real key before the first public release and keep it forever.
 
 | Secret | Value |
 | --- | --- |

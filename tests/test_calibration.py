@@ -16,8 +16,8 @@ from src.core.color_mapping import BulbColorProfile, BulbGamutMapper
 def test_calibration_store_round_trip(tmp_path):
     store = CalibrationStore(tmp_path)
     table = BulbCalibrationTable(
-        key="cc4085e2d228",
-        bulb_mac="cc4085e2d228",
+        key="a8bb50123456",
+        bulb_mac="a8bb50123456",
         bulb_model="ESP25_SHRGB_01",
         samples=[
             CalibrationSample(target_rgb=(0, 0, 0), measured_rgb=(0, 0, 0)),
@@ -26,7 +26,7 @@ def test_calibration_store_round_trip(tmp_path):
     )
 
     path = store.save(table)
-    loaded = store.load("cc4085e2d228")
+    loaded = store.load("a8bb50123456")
 
     assert path.exists()
     assert loaded is not None
@@ -61,13 +61,13 @@ def test_white_balance_ignores_incompatible_or_invalid_payload():
 def test_tone_calibration_store_uses_tone_suffix(tmp_path):
     store = ToneCalibrationStore(tmp_path)
     table = BulbCalibrationTable(
-        key="cc4085e2d228",
+        key="a8bb50123456",
         samples=[CalibrationSample(target_rgb=(0, 0, 0), measured_rgb=(0, 0, 0))],
     )
 
     path = store.save(table)
 
-    assert path.name == "cc4085e2d228-tone.json"
+    assert path.name == "a8bb50123456-tone.json"
 
 
 def test_calibration_table_without_enough_samples_is_identity():

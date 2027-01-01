@@ -140,3 +140,7 @@ Thumbs.db
 *.log
 output/
 hardware_targets.json
+.playwright-cli/
+.vercel/
+site/.vercel/
+.claude/skills/state/

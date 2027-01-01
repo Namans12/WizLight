@@ -110,6 +110,7 @@ async def discover_and_diagnose():
     
     # Try discovery first
     print("Discovering bulbs on network...")
+    bulbs = []
     try:
         bulbs = await discover_lights(broadcast_space="192.168.1.255")
         if bulbs:
@@ -126,17 +127,20 @@ async def discover_and_diagnose():
         print(f"Discovery error: {e}")
     
     print()
-    return bulbs if bulbs else []
+    return bulbs or []
 
 
 async def main():
-    # Check if IP provided
+    bulbs = await discover_and_diagnose()
+
+    # Use the IP from the command line, or the first bulb that replied.
     if len(sys.argv) > 1:
         ip = sys.argv[1]
+    elif bulbs:
+        ip = bulbs[0].ip
     else:
-        ip = "192.168.1.4"  # Default Bedroom bulb
-    
-    await discover_and_diagnose()
+        print("Pass a bulb IP: python scripts/diagnose_bulb.py <bulb-ip>")
+        return
     
     print()
     print(f"Diagnosing bulb at {ip}...")

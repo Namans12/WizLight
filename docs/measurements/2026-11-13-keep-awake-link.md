@@ -72,7 +72,7 @@ confirmed updates in a 19.7 ms median with the bulb awake for 98.8% of replies.
 - About 110 small datagrams per second in each direction per bulb while
   syncing. Effects on a crowded network, and on bulb temperature or lifetime
   over long sessions, were not measured.
-- The second configured bulb was not tested; its address had changed from
-  192.168.1.10 to 192.168.1.9 (found by MAC through discovery).
+- The second configured bulb was not tested; its IP address had changed
+  (found by MAC through discovery).
 - Screen capture on moving video still averaged 45 ms (p95 189 ms) in the
   engine run and is now the largest part of the app-side delay.

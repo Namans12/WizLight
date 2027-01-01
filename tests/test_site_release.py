@@ -1,6 +1,7 @@
 """Exercise the static site's release manifest without publishing or making HTTP requests."""
 
 import json
+import re
 import subprocess
 
 import pytest
@@ -78,3 +79,20 @@ def test_incomplete_release_preserves_last_good_manifest(
     with pytest.raises(ValueError, match="SHA256SUMS.txt"):
         site.main()
     assert path.read_text(encoding="utf-8") == "previous"
+
+
+def test_checked_in_manifest_is_empty_or_complete():
+    manifest = json.loads(site.MANIFEST.read_text(encoding="utf-8"))
+    version = manifest["version"]
+    if version is None:
+        assert manifest == {"version": None, "files": {}}
+        return
+    assert manifest["files"] == {
+        key: name.replace("1.0.0", version) for key, name in FILES.items()
+    }
+
+
+def test_site_never_links_to_expiring_actions_builds():
+    page = (site.ROOT / "site" / "index.html").read_text(encoding="utf-8")
+    assert not re.search(r"/actions\b|nightly\.link|/artifacts/", page)
+    assert f'const REPO = "https://github.com/{site.REPO}"' in page
