@@ -1,14 +1,15 @@
 # WizLight — macOS build
 
 This directory contains the macOS-specific PyInstaller spec and build script.
-Building must be done **on macOS** — PyInstaller bundles the running platform's
-Python runtime, so cross-compiling from Windows or Linux does not work.
+The build targets **Apple Silicon only**. Use an Apple Silicon Mac with native
+ARM64 Python, because PyInstaller bundles the running Python runtime. Check that
+`python3 -c "import platform; print(platform.machine())"` prints `arm64`.
 
 ## Prerequisites
 
 1. An Apple Silicon Mac running macOS 11 (Big Sur) or later.
-2. Python 3.10 to 3.13 (recommend [pyenv](https://github.com/pyenv/pyenv) or the
-   official installer from python.org).
+2. Python 3.10 to 3.13 with Tk. Create the environment with uv as shown in
+   [Run from source](../README.md#run-from-source).
 3. Install build dependencies:
 
    ```sh
@@ -33,6 +34,9 @@ Outputs:
 * `dist/WizLight-<version>-macOS.dmg` — installer disk image (only if `create-dmg`
   is on `PATH`).
 
+The release workflow checks the packaged executable's architecture and uploads
+the image as `WizLight-<version>-macOS-arm64.dmg`.
+
 ## Codesigning & notarisation
 
 The `build_macos.sh` script does **not** codesign or notarise the build — that
@@ -52,7 +56,8 @@ xcrun stapler staple dist/WizLight-<version>-macOS.dmg
 ```
 
 If you skip signing, users will see a "developer cannot be verified" warning
-the first time they launch — they can right-click → Open to bypass it.
+the first time they launch. They can allow the app under **System Settings >
+Privacy & Security > Open Anyway**.
 
 ## What's optimised for Mac
 

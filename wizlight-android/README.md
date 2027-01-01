@@ -1,6 +1,6 @@
 # WizLight Android Screen Sync
 
-Android companion app for syncing tablet/phone screen colors directly to WiZ bulbs over the local network. It does not require the Windows app for normal direct-to-bulb sync.
+One APK runs on Android phones, tablets and Android TV. The app sends screen colors directly to your WiZ lights over the local network. You can leave your computer off.
 
 ## Features
 
@@ -92,8 +92,11 @@ lib/
     └── wiz_bulb_service.dart
 
 android/app/src/main/kotlin/com/wizlight/app/
-├── MainActivity.kt
-└── ScreenCaptureService.kt
+├── MainActivity.kt           # Flutter bridge and permissions
+├── ScreenCaptureService.kt   # Screen capture
+├── PlayerActivity.kt         # USB video player
+├── ColorSyncEngine.kt        # Color extraction and mapping
+└── LatestWizSender.kt        # UDP output
 ```
 
 ## Troubleshooting

@@ -1,14 +1,14 @@
 # macOS And iOS Platform Notes
 
-Apple support is a second milestone after Windows desktop and Android pass the production validation gate.
+The macOS desktop app is built for Apple Silicon (arm64) only. See the [Mac build guide](../packaging/macos_README.md). Screen sync on a physical Mac still needs testing.
 
 ## Current State
 
 - The desktop GUI is Python/CustomTkinter and optimized for Windows capture through DXCam with MSS fallback.
 - The Android app is Flutter with native Android MediaProjection capture.
-- There are no macOS or iOS app targets in the repo today.
+- The macOS build packages the same Python desktop app and captures the screen with MSS. CI builds the DMG and starts the app from source on Apple Silicon. There is no iOS target.
 
-## macOS Direction
+## Possible macOS Improvements
 
 - Keep the same Flutter UI model used by Android if a cross-platform desktop app becomes the long-term direction.
 - Use macOS ScreenCaptureKit or CGDisplayStream for low-latency capture.
@@ -21,9 +21,7 @@ Apple support is a second milestone after Windows desktop and Android pass the p
 - If full-device screen capture is not acceptable for App Store distribution, scope iOS to bulb control, discovery, diagnostics, and possibly media/app-specific sync.
 - Reuse the Android Flutter data model and diagnostics JSON format where possible.
 
-## Acceptance Before Implementation
-
-Do not start Apple implementation until:
+## Validation Goals For macOS And Future iOS Work
 
 - Windows and Android pass automated gates.
 - Visible controls have a completed truth audit.
